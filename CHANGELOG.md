@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-01
+
+### Fixed
+
+- A test run fails with a timeout when a healthcheck is still starting as
+  the wait ends. Some Docker Compose versions end that wait without an
+  error, and the run was then reported as passed.
+
 ## [0.3.3] - 2026-12-01
 
 A security release: a patched Go toolchain, tighter secret redaction and
