@@ -29,23 +29,24 @@ const (
 	// from another container on the sandbox network.
 	ReasonUnreachable = "unreachable"
 
-	stateExited      = "exited"
-	stateRunning     = "running"
-	stateDead        = "dead"
-	healthUnhealthy  = "unhealthy"
-	healthHealthy    = "healthy"
-	healthStarting   = "starting"
-	timeoutMessage   = "application not healthy after"
-	refusedPattern   = "connection refused"
-	refusedRepeated  = 3
-	maxMatches       = 20
-	maxMatchLength   = 300
-	clipMarker       = "…"
-	tailPerService   = 8 << 10
-	logPrefixPattern = `^(\S+?)(-\d+)?\s+\|\s?`
-	peakPrefix       = "peak "
-	limitJoiner      = " of "
-	cpuFormat        = ", %.0f%% CPU"
+	stateExited         = "exited"
+	stateRunning        = "running"
+	stateDead           = "dead"
+	healthUnhealthy     = "unhealthy"
+	healthHealthy       = "healthy"
+	healthStarting      = "starting"
+	timeoutMessage      = "application not healthy after"
+	stillStartingDetail = " was still starting when the wait ended"
+	refusedPattern      = "connection refused"
+	refusedRepeated     = 3
+	maxMatches          = 20
+	maxMatchLength      = 300
+	clipMarker          = "…"
+	tailPerService      = 8 << 10
+	logPrefixPattern    = `^(\S+?)(-\d+)?\s+\|\s?`
+	peakPrefix          = "peak "
+	limitJoiner         = " of "
+	cpuFormat           = ", %.0f%% CPU"
 )
 
 // fatalPatterns are the log lines that fail a run even when every
@@ -221,10 +222,10 @@ func reconcile(verdict Verdict, expected []string, completedOK map[string]bool) 
 }
 
 // judge applies the verdict rules in order: a crashed container, an
-// unhealthy one, the wait timing out, the stack never starting, a fatal log
-// line; otherwise the run passes. completedOK names one-shot init services
-// that may exit 0; benign lines are ones the person said are normal for
-// this app.
+// unhealthy one, the wait timing out or ending with a healthcheck still
+// starting, the stack never starting, a fatal log line; otherwise the run
+// passes. completedOK names one-shot init services that may exit 0; benign
+// lines are ones the person said are normal for this app.
 func judge(states []ServiceState, upErr error, upOutput, logs string, completedOK map[string]bool, benign []*regexp.Regexp) Verdict {
 	verdict := Verdict{Result: ResultPass, Services: states}
 	for _, state := range states {
@@ -241,6 +242,12 @@ func judge(states []ServiceState, upErr error, upOutput, logs string, completedO
 	}
 	if upErr != nil && strings.Contains(upOutput, timeoutMessage) {
 		return fail(verdict, ReasonTimeout, lastLine(upOutput))
+	}
+	// Some Compose versions end the wait without an error while a healthcheck
+	// has yet to answer.
+	stillStarting := func(state ServiceState) bool { return state.Health == healthStarting }
+	if index := slices.IndexFunc(states, stillStarting); index >= 0 {
+		return fail(verdict, ReasonTimeout, states[index].Service+stillStartingDetail)
 	}
 	if upErr != nil {
 		return fail(verdict, ReasonStart, lastLine(upOutput))

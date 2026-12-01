@@ -113,3 +113,11 @@ func TestReconcileNeedsEveryServiceUp(t *testing.T) {
 		t.Errorf("an unproven pass reads %q", line)
 	}
 }
+
+func TestJudgeFailsAWaitThatEndedWhileStarting(t *testing.T) {
+	states := []ServiceState{{Service: "db", State: stateRunning, Health: healthHealthy}, {Service: "app", State: stateRunning, Health: healthStarting}}
+	verdict := judge(states, nil, "", "", nil, nil)
+	if verdict.Reason != ReasonTimeout || verdict.Detail != "app"+stillStartingDetail {
+		t.Fatalf("verdict %s/%s (%s)", verdict.Result, verdict.Reason, verdict.Detail)
+	}
+}
