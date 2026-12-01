@@ -222,3 +222,83 @@ func assertPeaks(t *testing.T, verdict Verdict) {
 		}
 	}
 }
+
+// hostileForSandbox asks for everything a test run must not get: host
+// privileges, unlimited swap, limits and a reservation above the run's, many
+// copies, a fixed container name and an explicitly named volume and network.
+const hostileForSandbox = `services:
+  app:
+    image: ` + probeImage + `
+    command: ["sleep", "60"]
+    container_name: cw-hostile-app
+    privileged: true
+    network_mode: host
+    devices: ["/dev/null:/dev/fake"]
+    cap_add: [SYS_ADMIN, CHOWN]
+    mem_limit: 512m
+    memswap_limit: -1
+    mem_reservation: 8g
+    volumes: ["data:/data"]
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          memory: 64g
+          cpus: "64"
+          pids: 100000
+volumes:
+  data:
+    name: cw-hostile-existing-data
+`
+
+// TestDockerOverrideHoldsOnTheRealCompose: the real docker compose accepts
+// the override laid on a hostile file, and the container it creates, never
+// started, has the run's limits and none of the host privileges, whatever
+// the file asks for. Fakes cannot show this: only Compose and the daemon
+// decide what a merged file becomes.
+func TestDockerOverrideHoldsOnTheRealCompose(t *testing.T) {
+	if os.Getenv("COMPOSEWRIGHT_DOCKER_TESTS") == "" {
+		t.Skip("set COMPOSEWRIGHT_DOCKER_TESTS=1 to run against a real Docker daemon")
+	}
+	docker, err := FindDocker("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, _ := ParseLimits("256m", 1, 128)
+	sandbox := New(ExecRunner(docker, ""), limits, 15*time.Second, "policy", t.TempDir())
+	name, directory := "cw-hostile-"+strconv.FormatInt(time.Now().UnixNano()%1_000_000, 10), t.TempDir()
+	ctx := context.Background()
+	if _, _, err := sandbox.prepare(ctx, directory, name, Input{Project: "hostile", Compose: []byte(hostileForSandbox), Env: []byte("")}, time.Now(), true); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, stderr, err := sandbox.compose(context.Background(), directory, nil, name, "down", "-v", "--remove-orphans"); err != nil {
+			t.Errorf("down: %v: %s", err, stderr)
+		}
+	}()
+	if _, stderr, err := sandbox.compose(ctx, directory, nil, name, "create", "--pull", "missing"); err != nil {
+		t.Fatalf("the real Compose refuses the override: %v: %s", err, stderr)
+	}
+	listed, _, err := sandbox.run(ctx, "", nil, "ps", "-aq", "--filter", "label="+composeProjectLabel+"="+name)
+	identifiers := strings.Fields(string(listed))
+	if err != nil || len(identifiers) != 1 {
+		t.Fatalf("containers %q, want one copy: %v", identifiers, err)
+	}
+	const format = "{{.Name}} privileged={{.HostConfig.Privileged}} network={{.HostConfig.NetworkMode}} devices={{.HostConfig.Devices}} " +
+		"caps={{.HostConfig.CapAdd}} memory={{.HostConfig.Memory}} swap={{.HostConfig.MemorySwap}} reservation={{.HostConfig.MemoryReservation}} " +
+		"cpus={{.HostConfig.NanoCpus}} pids={{.HostConfig.PidsLimit}} mounts={{range .Mounts}}{{.Name}} {{end}}"
+	inspected, stderr, err := sandbox.run(ctx, "", nil, "inspect", "--format", format, identifiers[0])
+	if err != nil {
+		t.Fatalf("inspect: %v: %s", err, stderr)
+	}
+	got := string(inspected)
+	for _, want := range []string{"/" + name + "-app-1 ", "privileged=false", "network=" + name + "_default", "devices=<no value>", "caps=[CAP_CHOWN]", "memory=268435456", "swap=268435456",
+		"reservation=0", "cpus=1000000000", "pids=128", "mounts=" + name + "_data "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the created container lacks %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "network=host") || strings.Contains(got, "cw-hostile-existing-data") {
+		t.Errorf("the created container keeps the host network or the named volume: %s", got)
+	}
+}

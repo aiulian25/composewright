@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ matrix.go }}
-      - run: GOTOOLCHAIN=go1.26.10 make lint
+      - run: GOTOOLCHAIN=go1.26.11 make lint
       - run: make test build
       - run: make vuln
 
@@ -40,6 +40,16 @@ jobs:
             sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
           fi
       - run: make offline
+
+  docker:
+    name: sandbox against a real Docker daemon
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.x"
+      - run: make test-docker
 
   candidate:
     name: exact packaged artifacts
