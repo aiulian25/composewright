@@ -211,6 +211,9 @@ type Need struct {
 // service name holds it, and the detail comes last.
 const grantSeparator = "|"
 
+// grantParts are a grant key's capability, service and detail.
+const grantParts = 3
+
 // Grant is the key a person's consent to this exact request is kept under:
 // its capability, service and detail. Consent never stretches to another
 // service, or to a stronger device, capability, path or port of one kind.
@@ -223,6 +226,16 @@ func (need Need) Grant() string {
 func GrantCapability(grant string) string {
 	capability, _, _ := strings.Cut(grant, grantSeparator)
 	return capability
+}
+
+// GrantDetail is the detail a grant key is for, such as the port of a
+// low_port request; empty when it has none.
+func GrantDetail(grant string) string {
+	parts := strings.SplitN(grant, grantSeparator, grantParts)
+	if len(parts) < grantParts {
+		return ""
+	}
+	return parts[grantParts-1]
 }
 
 // SameCapability reports whether two cap_add entries name one capability,

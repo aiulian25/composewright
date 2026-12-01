@@ -109,6 +109,7 @@ func (check *checker) composeService(name string, service types.ServiceConfig) {
 		deny("%s is not allowed in a generated stack", key)
 	}
 	check.composeGrants(name, service)
+	check.composeCommands(name, service)
 	check.composeSecurityOptions(name, service)
 	check.composeLogging(name, service)
 	check.composeVolumes(name, service)
@@ -152,6 +153,31 @@ func SuggestedLimit(peak int64) string {
 	wanted := int64(math.Ceil(tightFactor * float64(peak)))
 	mebibytes := (wanted + limitStep - 1) / limitStep * limitStep / units.MiB
 	return strconv.FormatInt(mebibytes, 10) + mebibyteSuffix
+}
+
+// composeCommands is P6 for the file as it runs: the command, entrypoint and
+// healthcheck of every service in it, so one written by hand, in a service
+// no plan knows, is judged as a planned one is.
+func (check *checker) composeCommands(name string, service types.ServiceConfig) {
+	judged := &ir.Service{Name: name, Command: service.Command, Entrypoint: service.Entrypoint}
+	field := "services." + name
+	check.commands(judged, field)
+	healthcheck := service.HealthCheck
+	if healthcheck == nil || healthcheck.Disable || len(healthcheck.Test) < minimumHealthcheckWords || check.imageOwnHealthcheck(name, healthcheck.Test) {
+		return
+	}
+	check.probeTargets(judged, field+".healthcheck", strings.Join(healthcheck.Test[1:], " "))
+}
+
+// imageOwnHealthcheck reports whether test is the image's own HEALTHCHECK,
+// as the plan took it from the image config: Docker runs it whether or not
+// compose.yaml repeats it.
+func (check *checker) imageOwnHealthcheck(name string, test []string) bool {
+	if check.input.Plan == nil {
+		return false
+	}
+	planned, found := check.input.Plan.Service(name)
+	return found && planned.Healthcheck.Provenance.Source == ir.SourceOCILabel && slices.Equal(planned.Healthcheck.Test, test)
 }
 
 func (check *checker) composeGrants(name string, service types.ServiceConfig) {
@@ -260,15 +286,40 @@ func (check *checker) bundled(service, source string) bool {
 }
 
 func (check *checker) composePorts(name string, service types.ServiceConfig) {
+	var low []int
 	for _, port := range service.Ports {
 		hostPorts := composefile.HostPorts(port.Published)
 		check.portTaken(name, port, hostPorts)
-		if len(hostPorts) == 0 || hostPorts[0] >= lowPortLimit {
-			continue
+		if len(hostPorts) > 0 && hostPorts[0] < lowPortLimit {
+			low = append(low, hostPorts[0])
 		}
-		request := ir.Need{Capability: ir.NeedLowPort, Service: name, Detail: strconv.Itoa(hostPorts[0])}
-		check.need("P4", request, "services."+name+".ports", "%s publishes host port %s, below %d", name, port.Published, lowPortLimit)
 	}
+	for _, span := range portSpans(low) {
+		request := ir.Need{Capability: ir.NeedLowPort, Service: name, Detail: span}
+		check.need("P4", request, "services."+name+".ports", "%s publishes host port %s, below %d", name, span, lowPortLimit)
+	}
+}
+
+// portSpans writes ports as the fewest spans, such as 80 and 443-445: Compose
+// lists every port of a published range on its own, and one request for
+// the range is what a person grants.
+func portSpans(ports []int) []string {
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	var spans []string
+	for start := 0; start < len(ports); {
+		end := start
+		for end+1 < len(ports) && ports[end+1] == ports[end]+1 {
+			end++
+		}
+		span := strconv.Itoa(ports[start])
+		if end > start {
+			span += portSpanSeparator + strconv.Itoa(ports[end])
+		}
+		spans = append(spans, span)
+		start = end + 1
+	}
+	return spans
 }
 
 // portTaken warns about each host port of port another project or a

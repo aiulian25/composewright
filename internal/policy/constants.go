@@ -4,6 +4,10 @@ import "github.com/docker/go-units"
 
 const (
 	maxServices = 8
+	// portSpanSeparator joins the first and last port of a span.
+	portSpanSeparator = "-"
+	// minimumHealthcheckWords is CMD or CMD-SHELL and at least one word.
+	minimumHealthcheckWords = 2
 	// maxReplicas is how many copies of one service a stack may run; a
 	// sandbox run tests one.
 	maxReplicas       = 8

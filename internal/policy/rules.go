@@ -32,8 +32,14 @@ var (
 	dangerousProbe      = regexp.MustCompile(`(?i)(docker\.sock|--privileged)`)
 	// shellSocket is bash's /dev/tcp/HOST/PORT or /dev/udp/HOST/PORT, which
 	// opens a connection to HOST: a healthcheck may only open one to itself.
-	shellSocket         = regexp.MustCompile(`(?i)/dev/(?:tcp|udp)/([^/\s'"]*)`)
+	shellSocket = regexp.MustCompile(`(?i)/dev/(?:tcp|udp)/([^/\s'"]*)`)
+	// builtSocket is /dev/tcp or /dev/udp with no host written after it: the
+	// path is put together at run time, which hides what it contacts.
+	builtSocket         = regexp.MustCompile(`(?i)/dev/(?:tcp|udp)(?:[^/a-z0-9]|$)`)
 	dockerSocketMention = regexp.MustCompile(`(?i)docker\.sock`)
+	// shellQuoting are the characters a shell removes from a word before
+	// running it, so cu''rl and /dev/"tcp"/host are curl and /dev/tcp/host.
+	shellQuoting = strings.NewReplacer("'", "", `"`, "", `\`, "")
 	// shellToken splits a healthcheck into words and the operators that end
 	// a command; quotes are dropped.
 	shellToken = regexp.MustCompile(`[|;&()]+|[^\s"'|;&()]+`)
@@ -286,8 +292,12 @@ func (check *checker) imageHealthcheck(service *ir.Service, field, test string) 
 // probeTargets is P6 for healthchecks: they may only contact the container
 // itself, otherwise a healthcheck becomes an exfiltration channel.
 func (check *checker) probeTargets(service *ir.Service, field, test string) {
+	test = shellQuoting.Replace(test)
 	if dangerousProbe.MatchString(test) {
 		check.add("P6", Deny, service.Name, field+".test", "healthcheck %q reaches the Docker socket or privileges", test)
+	}
+	if builtSocket.MatchString(test) {
+		check.add("P6", Deny, service.Name, field+".test", "healthcheck builds a /dev/tcp or /dev/udp path at run time, which can hide what it contacts")
 	}
 	for _, match := range shellSocket.FindAllStringSubmatch(test, -1) {
 		check.probeHost(service, field, match[1])
@@ -365,7 +375,7 @@ func (check *checker) commands(service *ir.Service, field string) {
 	// A service granted the socket may name it, as in -H unix:///var/run/docker.sock.
 	socketGranted := check.grantedRequest(ir.NeedDockerSocket, service.Name, anyDetail)
 	for name, argv := range map[string][]string{"command": service.Command, "entrypoint": service.Entrypoint} {
-		joined := strings.Join(argv, " ")
+		joined := shellQuoting.Replace(strings.Join(argv, " "))
 		if socketGranted {
 			joined = dockerSocketMention.ReplaceAllString(joined, "")
 		}
