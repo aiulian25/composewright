@@ -245,7 +245,23 @@ func (harness *harness) post(path string, form url.Values) (*http.Response, stri
 		form = url.Values{}
 	}
 	form.Set(csrfField, harness.token)
+	harness.sendBase(path, form)
 	return harness.do(http.MethodPost, path, form, nil)
+}
+
+// editPath matches the routes whose pages send the version they show.
+var editPath = regexp.MustCompile(`^/projects/([^/]+)/(review|compose|files/save)$`)
+
+// sendBase adds the version a page of the project would show, as the page
+// itself does, unless the test sends one or the project does not exist.
+func (harness *harness) sendBase(path string, form url.Values) {
+	match := editPath.FindStringSubmatch(path)
+	if match == nil || form.Has(baseField) {
+		return
+	}
+	if stored, err := pipeline.Load(context.Background(), harness.server.workspace(), match[1]); err == nil {
+		form.Set(baseField, stored.Generation.ID)
+	}
 }
 
 func (harness *harness) remember(page string) {
@@ -2990,5 +3006,63 @@ func TestDefaultsAreDropdowns(t *testing.T) {
 	status(t, response, http.StatusOK, page)
 	if !strings.Contains(page, `<option value="1g" selected>1 GB</option>`) || strings.Contains(page, "set in profile.yaml") {
 		t.Fatal("the saved choice is not selected, or the custom value lingers")
+	}
+}
+
+// TestLowPortCanBeGrantedOnReview: a host port below 1024 is asked for by
+// the policy gate, not by the plan, and Review still offers a box for that
+// exact request; ticking it clears the block for that port.
+func TestLowPortCanBeGrantedOnReview(t *testing.T) {
+	harness := newHarness(t)
+	harness.signUp()
+	compose := "services:\n  app:\n    image: docker.io/library/nginx:1.27\n    ports: [\"80:80\"]\n"
+	response, page := harness.post("/new", url.Values{"compose": {compose}, "name": {"lowport"}, "engine": {pipeline.EngineRules}})
+	status(t, response, http.StatusSeeOther, page)
+	if job := harness.waitForJob(response.Header.Get("Location")); job.Failure != "" {
+		t.Fatal(job.Failure)
+	}
+	stored := harness.reviewWith("lowport", nil, url.Values{portField: {"app:80=80"}, "expose": {render.ExposeLocal}})
+	if !stored.Report.Has("P4", policy.Need) {
+		t.Fatalf("publishing host port 80 asks for nothing: %+v\n%s", stored.Report.Findings, stored.Generation.ComposeYAML)
+	}
+	grant := ir.Need{Capability: ir.NeedLowPort, Service: "app", Detail: "80"}.Grant()
+	response, page = harness.get(projectURL("lowport", pageReview))
+	status(t, response, http.StatusOK, page)
+	if !strings.Contains(page, `name="need" value="`+grant+`">`) {
+		t.Fatalf("the Review offers no box for %s", grant)
+	}
+	granted := harness.reviewWith("lowport", nil, url.Values{"need": {grant}})
+	if granted.Report.Has("P4", policy.Need) || !strings.Contains(granted.Generation.ComposeYAML, ":80:80") {
+		t.Fatalf("the granted port still blocks or is not published: %+v", granted.Report.Findings)
+	}
+}
+
+// TestEditFormsMustSayWhichVersionTheyShow: a form that changes a project
+// without the version its page showed is refused, as a stale one is, and
+// nothing is saved.
+func TestEditFormsMustSayWhichVersionTheyShow(t *testing.T) {
+	harness := newHarness(t)
+	harness.signUp()
+	response, _ := harness.post("/new", url.Values{"source": {minifluxPath}, "engine": {pipeline.EngineRules}, "test": {skipTest}})
+	if job := harness.waitForJob(response.Header.Get("Location")); job.Failure != "" {
+		t.Fatal(job.Failure)
+	}
+	before, err := pipeline.Load(context.Background(), harness.server.workspace(), "miniflux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, form := range map[string]url.Values{
+		"/projects/miniflux/review":     {valuePrefix + "DEBUG": {"0"}, "action": {actionApply}},
+		"/projects/miniflux/compose":    {"compose": {before.Generation.ComposeYAML + "# mine\n"}},
+		"/projects/miniflux/files/save": {fileCompose: {before.Generation.ComposeYAML + "# mine\n"}, fileEnv: {""}},
+	} {
+		form.Set(csrfField, harness.token)
+		response, page := harness.do(http.MethodPost, path, form, nil)
+		if response.StatusCode != http.StatusConflict || !strings.Contains(page, "out of date") {
+			t.Errorf("%s without a version: %d", path, response.StatusCode)
+		}
+	}
+	if after, err := pipeline.Load(context.Background(), harness.server.workspace(), "miniflux"); err != nil || after.Generation.ID != before.Generation.ID {
+		t.Fatalf("a form without a version saved one: %v", err)
 	}
 }

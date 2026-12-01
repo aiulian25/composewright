@@ -41,6 +41,10 @@ var (
 	ErrStale = store.ErrStale
 )
 
+// handEditReplaced says, when a Review change renders compose.yaml again,
+// where the version edited by hand went.
+const handEditReplaced = "compose.yaml was rendered again from the plan; the version you edited by hand, v%d, stays in the history"
+
 // Revision is what a person changes on the Review page before approving.
 type Revision struct {
 	// Base is the version the page was opened on; a revision of an older
@@ -92,6 +96,9 @@ func Revise(ctx context.Context, dependencies Dependencies, name string, revisio
 		return nil, err
 	}
 	options := stored.Options
+	if options.Edited {
+		result.Notices = append(result.Notices, fmt.Sprintf(handEditReplaced, stored.Generation.Number))
+	}
 	options.Edited = false
 	options.ExposeVia, options.Networks, options.Storage, options.AllowNeeds = revision.ExposeVia, revision.Networks, revision.Storage, revision.AllowNeeds
 	options.AllowRegistries, options.PublicHost = revision.AllowRegistries, revision.PublicHost

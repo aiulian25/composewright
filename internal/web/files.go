@@ -331,6 +331,9 @@ func (server *Server) saveFiles(writer http.ResponseWriter, request *http.Reques
 	if err := server.busy(name); err != nil {
 		return err
 	}
+	if request.PostFormValue(baseField) == "" {
+		return writeJSON(writer, http.StatusConflict, map[string]string{"message": missingBaseMessage})
+	}
 	connection, err := server.connect(ctx, current.user.Username, pipeline.EngineRules, false)
 	if err != nil {
 		return err

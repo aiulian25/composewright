@@ -62,8 +62,9 @@ const (
 	optionalField   = "optional"
 	publicHostField = "public_host"
 	// baseField carries the version a page was opened on back with its form.
-	baseField   = "base"
-	staleAdvice = ": it was saved in another tab or from the command line since. Nothing of your change was saved; check this version and make it again."
+	baseField          = "base"
+	missingBaseMessage = "This page is out of date. Reload it and make the change again."
+	staleAdvice        = ": it was saved in another tab or from the command line since. Nothing of your change was saved; check this version and make it again."
 	// portField chooses a host port on the Review page, as app:8080=8081.
 	portField = "port"
 	// publishedPortHint and noAddressHint say what a blank public address
@@ -795,7 +796,7 @@ func (server *Server) reviewView(ctx context.Context, stored *pipeline.Stored, r
 		Warnings: report.Count(policy.Warn), Expose: portOptions(mode), Networks: networkOptions(profile, networks),
 		PublicHost: stored.Options.PublicHost, DerivedHost: derivedHost, BlankHint: blankHostHint(derivedHost, mode),
 		Storage: server.storageOptions(stored.Options.Storage), Env: envRows(plan, stored.Values, revealed), Optional: render.OptionalSettings(plan),
-		Needs: needViews(plan, stored.Options.AllowNeeds), Findings: findingViews(report, stored.Generation.ComposeYAML), Registries: stored.Options.AllowRegistries,
+		Needs: needViews(plan, report, stored.Options.AllowNeeds), Findings: findingViews(report, stored.Generation.ComposeYAML), Registries: stored.Options.AllowRegistries,
 		Benign: stored.Options.BenignLogPatterns, OptionalServices: optionalServiceOptions(plan, stored.Rereadable()), ReadOnly: !stored.Rereadable(),
 		Variants:    variantOptions(stored),
 		TrustOffers: trustOffers(plan, report, configuration.Registries.Allow), Revealed: revealed, Suspicious: plan.SuspiciousInstructions}
@@ -1025,6 +1026,9 @@ func (server *Server) editCompose(writer http.ResponseWriter, request *http.Requ
 	if err := server.busy(name); err != nil {
 		return err
 	}
+	if err := sentBase(request); err != nil {
+		return err
+	}
 	compose := request.PostFormValue("compose")
 	if strings.TrimSpace(compose) == "" {
 		return badRequest("compose.yaml is empty; there is nothing to save.")
@@ -1093,6 +1097,9 @@ func (server *Server) review(writer http.ResponseWriter, request *http.Request, 
 	ctx := request.Context()
 	name := request.PathValue("name")
 	if err := server.busy(name); err != nil {
+		return err
+	}
+	if err := sentBase(request); err != nil {
 		return err
 	}
 	stored, err := pipeline.Load(ctx, server.workspace(), name)
@@ -1173,6 +1180,16 @@ func (server *Server) reviewProblem(writer http.ResponseWriter, request *http.Re
 		return errors.Join(err, loadErr)
 	}
 	return server.renderReview(writer, request, current, stored, false, "", problemText(err), problemStatus(err))
+}
+
+// sentBase refuses a form that does not say which version its page showed:
+// every page that changes a project sends it, so one without it cannot be
+// told from a stale one.
+func sentBase(request *http.Request) error {
+	if request.PostFormValue(baseField) == "" {
+		return conflict(missingBaseMessage)
+	}
+	return nil
 }
 
 // problemStatus is 409 for a change made from an older version, else 400:

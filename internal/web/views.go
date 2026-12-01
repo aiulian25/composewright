@@ -353,6 +353,9 @@ type needView struct {
 	Requests []needRequest
 }
 
+// gateRequestReason is why a request with no plan need behind it is listed.
+const gateRequestReason = "the policy gate asks for it"
+
 // needRequest is one service's request for a capability; Grant is the
 // key that grants exactly it.
 type needRequest struct {
@@ -396,11 +399,23 @@ func variantOptions(stored *pipeline.Stored) []option {
 	return options
 }
 
-func needViews(plan *ir.IR, granted []string) []needView {
+func needViews(plan *ir.IR, report policy.Report, granted []string) []needView {
 	requested := map[string][]needRequest{}
+	listed := map[string]bool{}
 	for _, need := range plan.Needs {
+		listed[need.Grant()] = true
 		requested[need.Capability] = append(requested[need.Capability], needRequest{Service: need.Service, Detail: need.Detail, Reason: need.Reason,
 			Grant: need.Grant(), Granted: slices.Contains(granted, need.Grant())})
+	}
+	// A request the gate makes of its own, such as a host port below 1024,
+	// is in no plan; it is offered from the finding that asks for it.
+	for _, finding := range report.Findings {
+		if finding.Grant == "" || listed[finding.Grant] {
+			continue
+		}
+		listed[finding.Grant] = true
+		requested[finding.Capability] = append(requested[finding.Capability], needRequest{Service: finding.Service, Detail: ir.GrantDetail(finding.Grant),
+			Reason: gateRequestReason, Grant: finding.Grant, Granted: slices.Contains(granted, finding.Grant)})
 	}
 	views := make([]needView, 0, len(ir.Capabilities))
 	for _, capability := range ir.Capabilities {
