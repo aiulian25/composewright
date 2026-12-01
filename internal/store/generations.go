@@ -216,24 +216,52 @@ func pruneGenerations(ctx context.Context, transaction *sql.Tx, projectID string
 	return err
 }
 
-// RemoveDrafts deletes a project's versions numbered below before that were
-// never tested, with their images: once a later version passes, a draft it
-// replaced is only clutter. It returns how many it removed.
-func (store *Store) RemoveDrafts(ctx context.Context, projectID string, before int) (int64, error) {
-	removed, err := store.database.ExecContext(ctx, `DELETE FROM generations WHERE project_id=? AND validation_verdict_json='' AND number < ?`,
-		projectID, before)
-	if err != nil {
-		return 0, err
-	}
-	return removed.RowsAffected()
+// Validation is the outcome of testing one version: its verdict, where the
+// run's logs are, its DEPLOY.md carrying the status line, and the status the
+// project gets while that version is its latest.
+type Validation struct {
+	ProjectID    string
+	GenerationID string
+	// Number is the tested version's number: a pass removes the untested
+	// versions numbered below it.
+	Number      int
+	VerdictJSON string
+	LogsPath    string
+	DeployMD    string
+	Status      string
+	Actor       string
+	// Details builds the audit entry once the drafts a pass removed are
+	// counted.
+	Details func(draftsRemoved int64) map[string]any
 }
 
-// RecordValidation stores a verdict, where its logs are, and the DEPLOY.md
-// carrying the validation status line.
-func (store *Store) RecordValidation(ctx context.Context, generationID, verdictJSON, logsPath, deploy string) error {
-	_, err := store.database.ExecContext(ctx, `UPDATE generations SET validation_verdict_json=?, logs_path=?, deploy_md=? WHERE id=?`,
-		verdictJSON, logsPath, deploy, generationID)
-	return err
+// CompleteValidation records a test of one version in one transaction: the
+// verdict on that version, the project's status when the version is still
+// its latest, the removal of the untested versions a pass replaces, and the
+// audit entry. A failure in any part leaves none of them, so a verdict is
+// never stored beside a status or an audit log that does not know of it.
+func (store *Store) CompleteValidation(ctx context.Context, validation Validation) error {
+	return store.transaction(ctx, func(transaction *sql.Tx) error {
+		if _, err := transaction.ExecContext(ctx, `UPDATE generations SET validation_verdict_json=?, logs_path=?, deploy_md=? WHERE id=?`,
+			validation.VerdictJSON, validation.LogsPath, validation.DeployMD, validation.GenerationID); err != nil {
+			return err
+		}
+		if err := setProjectStatus(ctx, transaction, validation.ProjectID, validation.GenerationID, validation.Status); err != nil {
+			return err
+		}
+		var draftsRemoved int64
+		if validation.Status == StatusPassed {
+			removed, err := transaction.ExecContext(ctx, `DELETE FROM generations WHERE project_id=? AND validation_verdict_json='' AND number < ?`,
+				validation.ProjectID, validation.Number)
+			if err != nil {
+				return err
+			}
+			if draftsRemoved, err = removed.RowsAffected(); err != nil {
+				return err
+			}
+		}
+		return appendAudit(ctx, transaction, validation.Actor, ActionValidate, validation.ProjectID, validation.Details(draftsRemoved))
+	})
 }
 
 func (store *Store) LatestGeneration(ctx context.Context, projectID string) (Generation, error) {

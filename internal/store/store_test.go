@@ -223,7 +223,7 @@ func TestPruneGenerationsKeepsTestedOnes(t *testing.T) {
 			t.Fatal(err)
 		}
 		if number == 2 || number == 5 {
-			if err := store.RecordValidation(ctx, added.ID, `{"result":"pass"}`, "", ""); err != nil {
+			if err := store.CompleteValidation(ctx, tested(added, StatusFailed)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -273,13 +273,17 @@ func TestRemoveDraftsKeepsTestedAndLaterVersions(t *testing.T) {
 		versions = append(versions, record("app"))
 	}
 	other := record("other")
-	for _, tested := range []Generation{versions[1], versions[3]} {
-		if err := store.RecordValidation(ctx, tested.ID, `{"result":"pass"}`, "", ""); err != nil {
-			t.Fatal(err)
-		}
+	if err := store.CompleteValidation(ctx, tested(versions[1], StatusFailed)); err != nil {
+		t.Fatal(err)
 	}
 	passed := versions[3]
-	if removed, err := store.RemoveDrafts(ctx, passed.ProjectID, passed.Number); err != nil || removed != 2 {
+	var removed int64
+	pass := tested(passed, StatusPassed)
+	pass.Details = func(draftsRemoved int64) map[string]any {
+		removed = draftsRemoved
+		return map[string]any{"drafts_removed": draftsRemoved}
+	}
+	if err := store.CompleteValidation(ctx, pass); err != nil || removed != 2 {
 		t.Fatalf("removed %d drafts: %v", removed, err)
 	}
 	generations, err := store.Generations(ctx, passed.ProjectID)
@@ -439,7 +443,9 @@ func TestRestoreProjectKeepsVersions(t *testing.T) {
 		}
 		tested = added
 	}
-	if err := source.RecordValidation(ctx, tested.ID, `{"result":"pass"}`, "/data/projects/miniflux/logs/run.log", ""); err != nil {
+	record := Validation{ProjectID: tested.ProjectID, GenerationID: tested.ID, Number: tested.Number, VerdictJSON: `{"result":"pass"}`,
+		LogsPath: "/data/projects/miniflux/logs/run.log", Status: StatusFailed, Actor: "cli:test", Details: func(int64) map[string]any { return nil }}
+	if err := source.CompleteValidation(ctx, record); err != nil {
 		t.Fatal(err)
 	}
 	records, err := source.ProjectRecords(ctx)
@@ -690,5 +696,42 @@ func TestStaleChangesAndLateVerdictsLeaveTheLatestVersion(t *testing.T) {
 	}
 	if found, err := store.FindProject(ctx, "app"); err != nil || found.Status != StatusPassed {
 		t.Fatalf("the latest version's pass: %s %v", found.Status, err)
+	}
+}
+
+// tested is the record of a test of generation that ended with status.
+func tested(generation Generation, status string) Validation {
+	return Validation{ProjectID: generation.ProjectID, GenerationID: generation.ID, Number: generation.Number, VerdictJSON: `{"result":"pass"}`,
+		Status: status, Actor: "cli:test", Details: func(int64) map[string]any { return map[string]any{} }}
+}
+
+// TestValidationIsRecordedWhole: a test's verdict, the project's status and
+// the audit entry are stored together or not at all.
+func TestValidationIsRecordedWhole(t *testing.T) {
+	ctx := context.Background()
+	store, _, _ := openTestStore(t)
+	project := Project{Name: "app", Slug: "app", SourceKind: "github", Status: StatusGenerated}
+	_, added, err := store.RecordGeneration(ctx, project, Generation{Engine: "rules", IRJSON: "{}"}, nil, nil, "cli:test", func(Project, Generation) []Event { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := tested(added, StatusPassed)
+	broken.Details = func(int64) map[string]any { return map[string]any{"unencodable": make(chan int)} }
+	if err := store.CompleteValidation(ctx, broken); err == nil {
+		t.Fatal("an audit entry that cannot be written did not fail the record")
+	}
+	latest, err := store.LatestGeneration(ctx, added.ProjectID)
+	found, findErr := store.FindProject(ctx, "app")
+	if err != nil || findErr != nil || latest.ValidationJSON != "" || found.Status != StatusGenerated {
+		t.Fatalf("a failed record left a verdict %q or status %s: %v %v", latest.ValidationJSON, found.Status, err, findErr)
+	}
+	if err := store.CompleteValidation(ctx, tested(added, StatusPassed)); err != nil {
+		t.Fatal(err)
+	}
+	latest, _ = store.LatestGeneration(ctx, added.ProjectID)
+	found, _ = store.FindProject(ctx, "app")
+	entries, err := store.AuditPage(ctx, AuditFilter{Action: ActionValidate, ProjectID: added.ProjectID})
+	if latest.ValidationJSON == "" || found.Status != StatusPassed || err != nil || len(entries) != 1 {
+		t.Fatalf("verdict %q, status %s, %d audit entries: %v", latest.ValidationJSON, found.Status, len(entries), err)
 	}
 }

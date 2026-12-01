@@ -351,25 +351,18 @@ func record(ctx context.Context, workspace *workspace.Workspace, project store.P
 	if err != nil {
 		return err
 	}
-	database := workspace.Store
-	deploy := statusLine(generation.DeployMD, describe(verdict))
-	if err := database.RecordValidation(ctx, generation.ID, string(encoded), logsPath, deploy); err != nil {
-		return err
-	}
-	if err := database.SetProjectStatus(ctx, project.ID, generation.ID, status); err != nil {
-		return err
-	}
-	details := map[string]any{"generation": generation.ID, "iteration": verdict.Iteration, "result": verdict.Result, "reason": verdict.Reason,
-		"sandbox": verdict.Project, "limits_enforced": verdict.Sandbox.LimitsEnforced, "rootless": verdict.Sandbox.Rootless}
-	if status != store.StatusPassed {
-		return database.Audit(ctx, workspace.Actor, store.ActionValidate, project.ID, details)
-	}
-	removed, err := database.RemoveDrafts(ctx, project.ID, generation.Number)
-	if err != nil {
-		return err
-	}
-	details[draftsRemovedKey] = removed
-	return database.Audit(ctx, workspace.Actor, store.ActionValidate, project.ID, details)
+	return workspace.Store.CompleteValidation(ctx, store.Validation{
+		ProjectID: project.ID, GenerationID: generation.ID, Number: generation.Number, VerdictJSON: string(encoded), LogsPath: logsPath,
+		DeployMD: statusLine(generation.DeployMD, describe(verdict)), Status: status, Actor: workspace.Actor,
+		Details: func(draftsRemoved int64) map[string]any {
+			details := map[string]any{"generation": generation.ID, "iteration": verdict.Iteration, "result": verdict.Result, "reason": verdict.Reason,
+				"sandbox": verdict.Project, "limits_enforced": verdict.Sandbox.LimitsEnforced, "rootless": verdict.Sandbox.Rootless}
+			if status == store.StatusPassed {
+				details[draftsRemovedKey] = draftsRemoved
+			}
+			return details
+		},
+	})
 }
 
 // KeptLogs reads back the logs record kept for a generation's last run:

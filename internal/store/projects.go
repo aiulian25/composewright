@@ -109,7 +109,16 @@ func upsertProject(ctx context.Context, transaction *sql.Tx, project Project) (P
 // while it is the project's latest version: a run of an older version
 // finishing late never speaks for a newer one.
 func (store *Store) SetProjectStatus(ctx context.Context, projectID, generationID, status string) error {
-	_, err := store.database.ExecContext(ctx, `UPDATE projects SET status=?, updated_at=? WHERE id=? AND ? = (SELECT id FROM generations
+	return setProjectStatus(ctx, store.database, projectID, generationID, status)
+}
+
+// executor runs a statement: the database, or a transaction on it.
+type executor interface {
+	ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error)
+}
+
+func setProjectStatus(ctx context.Context, database executor, projectID, generationID, status string) error {
+	_, err := database.ExecContext(ctx, `UPDATE projects SET status=?, updated_at=? WHERE id=? AND ? = (SELECT id FROM generations
 		WHERE project_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1)`, status, unix(time.Now()), projectID, generationID, projectID)
 	return err
 }
