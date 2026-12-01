@@ -6,6 +6,65 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-01
+
+A security release: a patched Go toolchain, tighter secret redaction and
+policy checks, and sandbox, save and model-repair fixes.
+
+### Security
+
+- Built with Go 1.26.11, which fixes a crash of the web server that a
+  request could cause before sign-in (GO-2026-6859). golang.org/x/crypto
+  and the other direct dependencies are updated; compose-go stays at 2.16.1
+  because its newer YAML parser reports errors a line late.
+- A secret that starts with a dollar sign, such as `$uperSecret1`, is no
+  longer taken for a variable reference and sent to a model or stored
+  unmasked. For a secret, only `${NAME}` is kept as a reference.
+  `curl -u user:password`, `--password value`, `Basic` authorization
+  headers, URLs with a password and no user, and a one-segment path used as
+  a password are masked too.
+- Reading a README or .env sample no longer slows down with deeply nested
+  `${A:-${B:-…}}` text; a file made to stall a run cannot.
+- A healthcheck cannot hide the host it contacts behind shell quoting, such
+  as `/dev/"tcp"/host/port` or `cu''rl host`, or build a /dev/tcp path from
+  a variable.
+- The command, entrypoint and healthcheck of every service in compose.yaml
+  are checked, including a service added by hand that no plan knows.
+- A test run gets no swap beyond its memory limit, whatever
+  `memswap_limit` the file sets.
+
+### Fixed
+
+- A model repair no longer writes `<redacted>` into a command, healthcheck,
+  URL or value: a field the model gives back with a mask in it is left as
+  it was.
+- A file that sets limits or a reservation under `deploy`, or
+  `mem_reservation`, can be tested: the run replaces them with its own. A
+  service scaled to no copies is not started.
+- A one-shot service that another waits on with
+  `service_completed_successfully` may exit 0 in a test without the plan
+  naming it.
+- A port below 1024 can be granted on Review: the page offers a box for
+  each request the policy gate makes, and a published range is one request.
+- A test starting while another process sweeps stale sandboxes can no
+  longer be taken down by it.
+- A save that fails puts back a symbolic link it replaced, refuses a folder
+  standing where a file goes, and removes the folders it made. Saving also
+  works where the filesystem has no hard links or locks.
+- Copy › All as shell commands writes a file holding NUL bytes exactly.
+- A test's verdict, the project's status and the audit entry are stored
+  together or not at all.
+- A read-only service's file handover says when the Docker Engine is older
+  than 26, and names its helper image when that cannot be fetched.
+
+### Changed
+
+- A page that changes a project must say which version it shows; a form
+  without one is refused as out of date.
+- A model's draft keeps the hardening upstream ships for each service.
+- A Review change after a hand edit records where the hand-edited version
+  went.
+
 ## [0.3.2] - 2026-11-06
 
 Read-only services get their files in a test, healthchecks may probe their
