@@ -50,7 +50,6 @@ const (
 	yamlTrue         = "true"
 	yamlFalse        = "false"
 	yamlNull         = "null"
-	singleCopy       = "1"
 	// resourceSeparator joins a run's project and a resource key, as
 	// Compose names the resources it scopes to a project.
 	resourceSeparator = "_"
@@ -59,6 +58,7 @@ const (
 	// run ends seconds after the app is ready instead of an interval later.
 	earlyProbe          = 2 * time.Second
 	startIntervalEngine = 25
+	subpathEngine       = 26
 	dockerInterval      = 30 * time.Second
 	dockerRetries       = 3
 )
@@ -206,15 +206,18 @@ func withholdPrivileges(service types.ServiceConfig) []*yaml.Node {
 	return keys
 }
 
-// singleReplica runs one copy of a service the file scales, so the run's
-// per-container limits are its whole budget.
+// singleReplica runs at most one copy of a service the file scales, so the
+// run's per-container limits are its whole budget; a service scaled to none
+// stays at none. Its deploy section is replaced whole: limits written there
+// would contradict the run's own, and Compose refuses a file that has both.
 func singleReplica(service types.ServiceConfig) []*yaml.Node {
+	copies := strconv.Itoa(min(service.GetScale(), 1))
 	var keys []*yaml.Node
 	if service.Scale != nil {
-		keys = append(keys, scalar("scale"), scalar(singleCopy))
+		keys = append(keys, scalar("scale"), scalar(copies))
 	}
-	if service.Deploy != nil && service.Deploy.Replicas != nil {
-		keys = append(keys, scalar("deploy"), mapping(scalar("replicas"), scalar(singleCopy)))
+	if service.Deploy != nil {
+		keys = append(keys, scalar("deploy"), tagged(tagOverride, mapping(scalar("replicas"), scalar(copies))))
 	}
 	return keys
 }
@@ -253,10 +256,13 @@ func Withheld(project *types.Project) []string {
 }
 
 func serviceOverride(service types.ServiceConfig, published []string, limits Limits, run owner, volumes *yaml.Node) *yaml.Node {
+	memory := strconv.FormatInt(capped(int64(service.MemLimit), limits.MemoryBytes), 10)
 	node := mapping(
 		scalar("restart"), quoted(restartNever),
 		scalar("security_opt"), tagged(tagOverride, sequence(quoted(noNewPrivileges))),
-		scalar("mem_limit"), scalar(strconv.FormatInt(capped(int64(service.MemLimit), limits.MemoryBytes), 10)),
+		scalar("mem_limit"), scalar(memory),
+		// Equal to mem_limit, so the container gets no swap beyond its cap.
+		scalar("memswap_limit"), scalar(memory),
 		scalar("cpus"), quoted(strconv.FormatFloat(cappedFloat(float64(service.CPUS), limits.CPUs), 'f', -1, 64)),
 		scalar("pids_limit"), scalar(strconv.FormatInt(capped(service.PidsLimit, limits.PIDs), 10)),
 		scalar("labels"), run.labels(),
@@ -265,6 +271,9 @@ func serviceOverride(service types.ServiceConfig, published []string, limits Lim
 	)
 	if service.ShmSize > 0 {
 		node.Content = append(node.Content, scalar("shm_size"), scalar(strconv.FormatInt(capped(int64(service.ShmSize), limits.MemoryBytes), 10)))
+	}
+	if service.MemReservation > 0 {
+		node.Content = append(node.Content, scalar("mem_reservation"), tagged(tagReset, scalar(yamlNull)))
 	}
 	node.Content = append(node.Content, withholdPrivileges(service)...)
 	node.Content = append(node.Content, singleReplica(service)...)

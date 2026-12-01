@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -144,12 +145,13 @@ func (sandbox *Sandbox) Validate(ctx context.Context, input Input) (verdict Verd
 		return Verdict{}, err
 	}
 	released := false
-	defer func() { err = errors.Join(err, endLease(lease, released)) }()
+	defer func() { err = errors.Join(err, lease.end(released)) }()
 	project, staged, err := sandbox.prepare(ctx, directory, name, input, started, environment.probesEarly())
 	if err != nil {
 		released = true
 		return Verdict{}, errors.Join(err, os.RemoveAll(directory))
 	}
+	input.CompletedOK = finishers(project, input.CompletedOK)
 	pull := pullAlways
 	if everyImagePinned(project) {
 		pull = pullMissing
@@ -167,6 +169,10 @@ func (sandbox *Sandbox) Validate(ctx context.Context, input Input) (verdict Verd
 		err, released = errors.Join(err, teardownErr), teardownErr == nil
 		output.removed(name, teardownErr)
 	}()
+	if staged && !environment.mountsSubpaths() {
+		return Verdict{}, fmt.Errorf("a service with a read-only root filesystem gets its secret and config files from a volume, which needs Docker Engine %d or newer; this daemon runs %s",
+			subpathEngine, cmp.Or(environment.EngineVersion, "an unknown version"))
+	}
 	if staged {
 		if err := sandbox.fillFiles(ctx, directory, name, started); err != nil {
 			return Verdict{}, err
@@ -209,7 +215,7 @@ func (sandbox *Sandbox) Validate(ctx context.Context, input Input) (verdict Verd
 		startOutput += "\n" + timeoutMessage + " " + sandbox.timeout.String()
 	}
 	verdict = judge(states, upErr, startOutput, logs, input.CompletedOK, compileBenign(input.Benign))
-	verdict = reconcile(verdict, slices.Sorted(maps.Keys(project.Services)), input.CompletedOK)
+	verdict = reconcile(verdict, expectedServices(project), input.CompletedOK)
 	if verdict, err = sandbox.reach(ctx, directory, name, input, verdict, output); err != nil {
 		return Verdict{}, err
 	}
@@ -219,6 +225,36 @@ func (sandbox *Sandbox) Validate(ctx context.Context, input Input) (verdict Verd
 	verdict.Sandbox, verdict.Withheld = environment, withheld
 	output.say("%s", verdictLine(verdict))
 	return verdict, nil
+}
+
+// expectedServices are the services the file starts: every one but those it
+// scales to no copies.
+func expectedServices(project *types.Project) []string {
+	var expected []string
+	for _, name := range slices.Sorted(maps.Keys(project.Services)) {
+		if service := project.Services[name]; service.GetScale() > 0 {
+			expected = append(expected, name)
+		}
+	}
+	return expected
+}
+
+// finishers are the one-shot services that may exit 0: those the plan
+// names, and any service another waits on to complete successfully, as a
+// migration written by hand is.
+func finishers(project *types.Project, planned map[string]bool) map[string]bool {
+	allowed := maps.Clone(planned)
+	if allowed == nil {
+		allowed = map[string]bool{}
+	}
+	for _, service := range project.Services {
+		for name, dependency := range service.DependsOn {
+			if dependency.Condition == types.ServiceConditionCompletedSuccessfully {
+				allowed[name] = true
+			}
+		}
+	}
+	return allowed
 }
 
 // stillUp looks at every container again once the checks are done, so a
@@ -317,7 +353,7 @@ func (sandbox *Sandbox) fillFiles(ctx context.Context, directory, name string, s
 	for _, step := range steps {
 		_, stderr, stepErr := sandbox.run(ctx, "", nil, step...)
 		if stepErr != nil {
-			err = fmt.Errorf("handing the read-only services their files: %w: %s", stepErr, strings.TrimSpace(string(stderr)))
+			err = fmt.Errorf("handing the read-only services their files (through the helper image %s): %w: %s", probeImage, stepErr, strings.TrimSpace(string(stderr)))
 			break
 		}
 	}

@@ -63,6 +63,8 @@ type fakeDocker struct {
 	probeErr       error
 	directory      string
 	envMode        os.FileMode
+	// engine is the Docker Engine version the daemon reports; empty is none.
+	engine string
 }
 
 // upHoldLimit ends a held `up` when no sample comes, so a broken sampler
@@ -110,7 +112,7 @@ func (fake *fakeDocker) run(_ context.Context, directory string, live io.Writer,
 	case strings.Contains(command, " logs "):
 		return []byte(fake.logs), nil, nil
 	case strings.HasPrefix(command, "info"):
-		return []byte(`{"SecurityOptions":["name=seccomp"],"CgroupVersion":"2","CgroupDriver":"systemd"}`), nil, nil
+		return []byte(`{"SecurityOptions":["name=seccomp"],"CgroupVersion":"2","CgroupDriver":"systemd","ServerVersion":"` + fake.engine + `"}`), nil, nil
 	}
 	return nil, nil, nil
 }
@@ -1102,7 +1104,7 @@ func TestJanitorReapsAbandonedRunsOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := endLease(lease, false); err != nil {
+		if err := lease.end(false); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.MkdirAll(filepath.Join(sandbox.root, "app", runFolder, name, "secrets"), runDirMode); err != nil {
@@ -1113,7 +1115,7 @@ func TestJanitorReapsAbandonedRunsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer endLease(live, true)
+	defer func() { _ = live.end(true) }()
 	removed, err := sandbox.Janitor(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "cw-stuck-5e6f") {
 		t.Fatalf("a failed down was not reported: %v", err)
@@ -1216,12 +1218,16 @@ secrets:
 		t.Fatalf("worker configs %v, files volume %+v", worker.Configs, merged.Volumes[filesVolume])
 	}
 
-	fake := &fakeDocker{ps: healthyApp + "\n" + healthyDB}
+	fake := &fakeDocker{ps: healthyApp + "\n" + healthyDB, engine: "25.0.3"}
 	sandbox := newTestSandbox(t, fake)
 	readOnly := strings.Replace(testCompose, "  db:\n", "    read_only: true\n    secrets: [db_password]\n  db:\n", 1) +
 		"secrets:\n  db_password:\n    file: ./secrets/db_password\n"
-	if _, err := sandbox.Validate(context.Background(), Input{Project: "app", Compose: []byte(readOnly), Env: []byte(""),
-		SecretFiles: map[string][]byte{"secrets/db_password": []byte("s3cret")}}); err != nil {
+	input := Input{Project: "app", Compose: []byte(readOnly), Env: []byte(""), SecretFiles: map[string][]byte{"secrets/db_password": []byte("s3cret")}}
+	if _, err := sandbox.Validate(context.Background(), input); err == nil || !strings.Contains(err.Error(), "Docker Engine 26 or newer; this daemon runs 25.0.3") || fake.called(" up ") {
+		t.Fatalf("an engine that cannot mount a file from a volume: %v", err)
+	}
+	fake.engine, fake.calls = "26.1.0", nil
+	if _, err := sandbox.Validate(context.Background(), input); err != nil {
 		t.Fatal(err)
 	}
 	var order []string
@@ -1235,5 +1241,103 @@ secrets:
 	}
 	if !slices.Equal(order, []string{"volume create", "create --name", "cp", "rm --force", "up"}) {
 		t.Fatalf("the files volume was not filled before up: %v", order)
+	}
+}
+
+// TestOverrideBoundsMemoryAndKeepsFilesTestable: merged the way Compose
+// merges, a file that asks for unlimited swap, sets limits or a reservation
+// under deploy, or scales a service to none still loads; swap equals the
+// memory cap, the deploy limits and the reservation are gone, and a service
+// scaled to none stays at none.
+func TestOverrideBoundsMemoryAndKeepsFilesTestable(t *testing.T) {
+	compose := []byte(`services:
+  app:
+    image: example/app:1
+    mem_limit: 512m
+    memswap_limit: -1
+    mem_reservation: 8g
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          memory: 64g
+          cpus: "64"
+          pids: 100000
+  off:
+    image: example/off:1
+    deploy:
+      replicas: 0
+`)
+	project, err := composefile.Load(context.Background(), composeFile, compose, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits, _ := ParseLimits("256m", 1, 128)
+	override, _, err := Override(project, nil, limits, "cw-app-1234", 0, true, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := types.ConfigDetails{WorkingDir: t.TempDir(), Environment: types.Mapping{},
+		ConfigFiles: []types.ConfigFile{{Filename: composeFile, Content: compose}, {Filename: overrideFile, Content: override}}}
+	merged, err := loader.LoadWithContext(context.Background(), details, func(options *loader.Options) { options.SetProjectName("cw-app-1234", true) })
+	if err != nil {
+		t.Fatalf("Compose refuses the override: %v\n%s", err, override)
+	}
+	app, off := merged.Services["app"], merged.Services["off"]
+	if app.MemLimit != app.MemSwapLimit || int64(app.MemLimit) != limits.MemoryBytes || app.MemReservation != 0 || app.GetScale() != 1 ||
+		app.Deploy.Resources.Limits != nil || off.GetScale() != 0 {
+		t.Fatalf("app memory %d swap %d reservation %d copies %d limits %+v; off copies %d\n%s", app.MemLimit, app.MemSwapLimit, app.MemReservation,
+			app.GetScale(), app.Deploy.Resources.Limits, off.GetScale(), override)
+	}
+	if expected := expectedServices(project); !slices.Equal(expected, []string{"app"}) {
+		t.Fatalf("expected to run: %v", expected)
+	}
+}
+
+// TestHandWrittenInitServiceMayFinish: a service another waits on to
+// complete successfully may exit 0 without the plan naming it, while the
+// same exit from a service nothing waits on is still a crash.
+func TestHandWrittenInitServiceMayFinish(t *testing.T) {
+	const running = `{"Service":"app","Name":"cw-x-app-1","State":"running","Health":"healthy","ExitCode":0}`
+	const finished = `{"Service":"migrate","Name":"cw-x-migrate-1","State":"exited","Health":"","ExitCode":0}`
+	waited := "services:\n  app:\n    image: example/app:1\n    depends_on:\n      migrate:\n        condition: service_completed_successfully\n  migrate:\n    image: example/migrate:1\n"
+	alone := "services:\n  app:\n    image: example/app:1\n  migrate:\n    image: example/migrate:1\n"
+	for compose, want := range map[string]string{waited: ResultPass, alone: ResultFail} {
+		verdict, err := newTestSandbox(t, &fakeDocker{ps: running + "\n" + finished}).Validate(context.Background(),
+			Input{Project: "app", Compose: []byte(compose), Env: []byte("")})
+		if err != nil || verdict.Result != want {
+			t.Fatalf("verdict %s/%s %s, want %s: %v", verdict.Result, verdict.Reason, verdict.Detail, want, err)
+		}
+	}
+}
+
+// TestLeaseIsNeverSeenUnlocked: a lease appears under its run's name only
+// once it is locked, so a janitor that looks while a run starts finds either
+// nothing or a lease that is held, never one to reap.
+func TestLeaseIsNeverSeenUnlocked(t *testing.T) {
+	limits, _ := ParseLimits("256m", 1, 128)
+	var downs []string
+	sandbox := New(func(_ context.Context, _ string, _ io.Writer, arguments ...string) ([]byte, []byte, error) {
+		if strings.Contains(strings.Join(arguments, " "), " down ") {
+			downs = append(downs, strings.Join(arguments, " "))
+		}
+		return nil, nil, nil
+	}, limits, time.Minute, "policy", t.TempDir())
+	held, err := sandbox.takeLease("cw-starting-1a2b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(sandbox.leases())
+	if len(entries) != 1 || entries[0].Name() != "cw-starting-1a2b" || sandbox.abandoned("cw-starting-1a2b") {
+		t.Fatalf("leases %v, abandoned %v", entries, sandbox.abandoned("cw-starting-1a2b"))
+	}
+	if removed, err := sandbox.Janitor(context.Background()); err != nil || len(removed) != 0 || len(downs) != 0 {
+		t.Fatalf("a starting run was reaped: %v %v %v", removed, downs, err)
+	}
+	if _, err := sandbox.takeLease("cw-starting-1a2b"); err == nil {
+		t.Fatal("a second run took the same lease")
+	}
+	if err := held.end(true); err != nil || sandbox.leased("cw-starting-1a2b") {
+		t.Fatalf("the lease was not removed: %v", err)
 	}
 }

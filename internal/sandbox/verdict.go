@@ -140,9 +140,20 @@ func (environment Environment) MissingRuntime() error {
 // probesEarly reports whether the engine runs healthchecks at a faster
 // start_interval during the start period (Docker Engine 25 and later).
 func (environment Environment) probesEarly() bool {
+	return environment.engineAtLeast(startIntervalEngine)
+}
+
+// mountsSubpaths reports whether the daemon mounts one file of a volume by
+// its subpath (Docker Engine 26 and later), which is how a read-only
+// service is handed its files.
+func (environment Environment) mountsSubpaths() bool {
+	return environment.engineAtLeast(subpathEngine)
+}
+
+func (environment Environment) engineAtLeast(wanted int) bool {
 	major, _, _ := strings.Cut(environment.EngineVersion, ".")
 	number, err := strconv.Atoi(major)
-	return err == nil && number >= startIntervalEngine
+	return err == nil && number >= wanted
 }
 
 type Verdict struct {

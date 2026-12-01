@@ -16,33 +16,48 @@ const (
 	leasesDir     = ".sandbox-leases"
 	leasesDirMode = 0o700
 	leaseFileMode = 0o600
+	// leaseTemporary names a lease while it is being locked; it starts with
+	// no run's prefix, so no janitor reads it as a run.
+	leaseTemporary = ".taking-*"
 )
+
+// lease is a run's claim to be alive: the open, locked file and where it is.
+type lease struct {
+	file *os.File
+	path string
+}
 
 // takeLease marks the run name as alive before it writes a file or asks
 // Docker for anything: the run holds a lock on its lease until it ends, so
 // the janitor of any process leaves it alone, and the lock goes with a
-// process that dies.
-func (sandbox *Sandbox) takeLease(name string) (*os.File, error) {
+// process that dies. The lease is locked under a temporary name and only
+// then linked into place, so a janitor never finds it unlocked.
+func (sandbox *Sandbox) takeLease(name string) (*lease, error) {
 	if err := os.MkdirAll(sandbox.leases(), leasesDirMode); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(sandbox.leasePath(name), os.O_RDWR|os.O_CREATE|os.O_EXCL, leaseFileMode)
+	file, err := os.CreateTemp(sandbox.leases(), leaseTemporary)
 	if err != nil {
 		return nil, fmt.Errorf("lease for sandbox %s: %w", name, err)
 	}
-	if err := lockLease(file); err != nil {
-		return nil, errors.Join(err, file.Close(), os.Remove(file.Name()))
+	path := sandbox.leasePath(name)
+	err = errors.Join(lockLease(file), file.Chmod(leaseFileMode))
+	if err == nil {
+		err = os.Link(file.Name(), path)
 	}
-	return file, nil
+	if removeErr := os.Remove(file.Name()); err != nil || removeErr != nil {
+		return nil, errors.Join(fmt.Errorf("lease for sandbox %s: %w", name, errors.Join(err, removeErr)), file.Close())
+	}
+	return &lease{file: file, path: path}, nil
 }
 
-// endLease lets the run go: once everything it owned is gone the lease is
+// end lets the run go: once everything it owned is gone the lease is
 // removed, else it is only unlocked, so a janitor finds the run and retries.
-func endLease(file *os.File, removed bool) error {
+func (held *lease) end(removed bool) error {
 	if !removed {
-		return file.Close()
+		return held.file.Close()
 	}
-	return errors.Join(os.Remove(file.Name()), file.Close())
+	return errors.Join(os.Remove(held.path), held.file.Close())
 }
 
 // abandoned reports whether the run name has a lease no live run holds.
