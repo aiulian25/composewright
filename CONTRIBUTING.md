@@ -5,7 +5,7 @@ Thank you for helping. composewright turns repositories into deployment files th
 ## Set up
 
 - Go 1.26 or later, `make`, GNU grep, and Docker Engine with the Compose plugin 2.24.4 or later for the sandbox tests. `go.mod` names the
-  patched toolchain to build with (`toolchain go1.26.10`); with the default `GOTOOLCHAIN=auto`, an older `go` fetches it once, verified
+  patched toolchain to build with (`toolchain go1.26.11`); with the default `GOTOOLCHAIN=auto`, an older `go` fetches it once, verified
   against the checksum database. A machine that sets `GOTOOLCHAIN=local` needs that release installed.
 - `make tools` installs the pinned linters into `bin/tools`.
 

@@ -5,7 +5,7 @@
 # machine and cross-compiles, so a multi-platform build needs no emulation.
 # Every base image is pinned by digest.
 
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.10-alpine@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696 AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev COMMIT=none DATE=unknown
 WORKDIR /src
@@ -23,7 +23,7 @@ FROM docker.io/library/docker:29.9.2-cli@sha256:5e6baf67325a79f64ed3bed6863954d5
 
 # Upstream Compose 5.7.0 still bundles vulnerable x/net/html. Rebuild its
 # checksum-pinned source with patched x/net and compression dependencies.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.10-alpine@sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696 AS compose
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS compose
 WORKDIR /fetch-compose
 RUN go mod download -json github.com/docker/compose/v5@v5.7.0 > source.json \
  && grep -F '"Sum": "h1:nRBxm4HkCFo8Bgb49o6xdhnJ0nl1eGb1H0FAb/ExldE="' source.json \
