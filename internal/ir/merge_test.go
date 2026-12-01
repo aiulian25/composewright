@@ -190,3 +190,21 @@ func TestProtectRunsOnlyImagesTheRulesFound(t *testing.T) {
 		t.Fatalf("services %+v", protected.Services)
 	}
 }
+
+// TestProtectKeepsUpstreamHardening: a drafted service the rules plan keeps
+// the hardening upstream ships, whatever the model made of it, and a notice
+// says so.
+func TestProtectKeepsUpstreamHardening(t *testing.T) {
+	image := Image{Registry: "docker.io", Repository: "acme/app", Tag: "1"}
+	shipped := Hardening{CapDrop: []string{"ALL"}, Restored: []string{"CHOWN"}, ReadOnly: true, Tmpfs: []string{"/tmp"}}
+	baseline := &IR{Services: []Service{{Name: "app", Image: image, Hardening: shipped}}}
+	drafted := &IR{Services: []Service{{Name: "app", Image: image, Hardening: Hardening{CapDrop: []string{}}}}}
+	protected, notices := Protect(baseline, drafted)
+	kept := protected.Services[0].Hardening
+	if !kept.ReadOnly || len(kept.CapDrop) != 1 || len(notices) != 1 || !strings.Contains(notices[0], "hardening of app") {
+		t.Fatalf("hardening %+v, notices %q", kept, notices)
+	}
+	if _, notices := Protect(baseline, baseline.Clone()); len(notices) != 0 {
+		t.Fatalf("an unchanged draft: %q", notices)
+	}
+}

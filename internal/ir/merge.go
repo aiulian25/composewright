@@ -103,7 +103,7 @@ func fillService(service *Service, offered *Service, fillable map[string]bool, p
 		service.Role = offered.Role
 		service.Provenance = fromModel(offered.Provenance)
 	}
-	healthcheckOffered := offered.Healthcheck.Defined() || offered.Healthcheck.OmittedReason != ""
+	healthcheckOffered := (offered.Healthcheck.Defined() || offered.Healthcheck.OmittedReason != "") && !holdsMask(offered.Healthcheck.Test...)
 	if fillable[prefix+"healthcheck"] && healthcheckOffered {
 		service.Healthcheck = offered.Healthcheck
 		service.Healthcheck.Provenance = fromModel(offered.Healthcheck.Provenance)
@@ -131,6 +131,7 @@ func MergeRepair(plan, proposal *IR) (*IR, []string) {
 	for _, offered := range proposal.EnvFile {
 		existing, found := merged.EnvEntry(offered.Key)
 		switch {
+		case holdsMask(offered.Value):
 		case !found:
 			merged.EnvFile = append(merged.EnvFile, modelEnvEntry(offered))
 		case !existing.Secret && !redact.IsSecretName(existing.Key) && existing.Value != offered.Value:
@@ -142,12 +143,25 @@ func MergeRepair(plan, proposal *IR) (*IR, []string) {
 	return merged, rejections(plan, proposal)
 }
 
+// holdsMask reports whether any of the values carries a redaction mask. A
+// model is shown credentials masked and gives fields it does not change back
+// as it saw them, so a field with a mask is never an edit: taking it would
+// write the mask over the real value.
+func holdsMask(values ...string) bool {
+	return slices.ContainsFunc(values, redact.HasMask)
+}
+
 // repairService never lets a repair pass by deleting the evidence: a
 // healthcheck goes only with a stated reason, and ports are only replaced.
 func repairService(service *Service, offered *Service) {
-	service.Command, service.Entrypoint = offered.Command, offered.Entrypoint
+	if !holdsMask(offered.Command...) {
+		service.Command = offered.Command
+	}
+	if !holdsMask(offered.Entrypoint...) {
+		service.Entrypoint = offered.Entrypoint
+	}
 	service.DependsOn = offered.DependsOn
-	healthcheckOffered := offered.Healthcheck.Defined() || offered.Healthcheck.OmittedReason != ""
+	healthcheckOffered := (offered.Healthcheck.Defined() || offered.Healthcheck.OmittedReason != "") && !holdsMask(offered.Healthcheck.Test...)
 	if healthcheckOffered && !sameValues(service.Healthcheck, offered.Healthcheck) {
 		service.Healthcheck = offered.Healthcheck
 		service.Healthcheck.Provenance = fromModel(offered.Healthcheck.Provenance)
@@ -171,8 +185,12 @@ func repairService(service *Service, offered *Service) {
 			delete(secrets, variable.Key)
 			continue
 		}
-		if existing, found := current[variable.Key]; found && sameValues(existing, variable) {
+		existing, found := current[variable.Key]
+		if found && (sameValues(existing, variable) || holdsMask(variable.Literal)) {
 			environment = append(environment, existing)
+			continue
+		}
+		if holdsMask(variable.Literal) {
 			continue
 		}
 		variable.Provenance = fromModel(variable.Provenance)
@@ -301,8 +319,9 @@ func keptImage(offered, service *Service) (string, bool) {
 
 // Protect holds a plan the model drafted to the decisions the rules made
 // from what upstream ships, as Merge and MergeRepair do: a service the
-// rules plan keeps their image, digest included; one they do not may run
-// only an image they found; and the needs are the rules' own. A service
+// rules plan keeps their image, digest included, and upstream's hardening;
+// one they do not may run only an image they found; and the needs are the
+// rules' own. A service
 // with any other image is dropped, so it never runs, and the notices name
 // each suggestion that was not taken.
 func Protect(baseline, drafted *IR) (*IR, []string) {
@@ -327,6 +346,10 @@ func Protect(baseline, drafted *IR) (*IR, []string) {
 		if ruled, planned := baseline.Service(service.Name); planned {
 			if notice, changed := keptImage(&service, ruled); changed {
 				notices = append(notices, notice)
+			}
+			if !sameValues(service.Hardening, ruled.Hardening) {
+				notices = append(notices, fmt.Sprintf("the model changed the hardening of %s; upstream's is kept", service.Name))
+				service.Hardening = ruled.Hardening
 			}
 		}
 		service.Image = image

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -492,5 +493,49 @@ func TestEveryRequestHidesLiteralCredentials(t *testing.T) {
 	}
 	if !strings.Contains(sent[2], "${DB_HOST:-db}") || !strings.Contains(sent[2], "--db-password=") {
 		t.Errorf("the repair prompt lost a harmless reference or the command around a secret")
+	}
+}
+
+// TestRepairEchoNeverWritesMasksIntoThePlan: a model gives the fields it
+// does not change back as it saw them, credentials masked. Merging its
+// answer keeps the real command, healthcheck, literal and value, while a
+// field it did change, with no mask in it, is still taken.
+func TestRepairEchoNeverWritesMasksIntoThePlan(t *testing.T) {
+	plan := &ir.IR{IRVersion: ir.Version, App: ir.App{Name: "demo"},
+		Services: []ir.Service{{Name: "app", Role: ir.RoleApp, Command: []string{"server", "--db-password=CmdPassw0rd77"},
+			Entrypoint:  []string{"/entry"},
+			Healthcheck: ir.Healthcheck{Test: []string{ir.HealthcheckShell, "curl -f http://admin:HealthPass11@localhost/health"}},
+			Env:         []ir.EnvRef{{Key: "CACHE_URL", Literal: "redis://cache:CachePass22@cache:6379"}}}},
+		EnvFile: []ir.EnvFileEntry{{Key: "BROKER_URL", Value: "amqp://guest:BrokerPass33@mq:5672"}, {Key: "LOG_LEVEL", Value: "info"}}}
+	plan.Normalize()
+	view, err := secretFree(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := ir.RepairAnswer{EnvFile: view.EnvFile, Confidence: ir.ConfidenceLow}
+	for _, service := range view.Services {
+		answer.Services = append(answer.Services, ir.ServiceRepair{Name: service.Name, Command: service.Command, Entrypoint: []string{"/entry", "--verbose"},
+			Env: service.Env, Ports: service.Ports, DependsOn: service.DependsOn, Healthcheck: service.Healthcheck})
+	}
+	for index := range answer.EnvFile {
+		if answer.EnvFile[index].Key == "LOG_LEVEL" {
+			answer.EnvFile[index].Value = "debug"
+		}
+	}
+	merged, _ := ir.MergeRepair(plan, answer.Proposal(plan))
+	encoded, err := json.Marshal(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "redacted") {
+		t.Fatalf("a mask was written into the plan: %s", encoded)
+	}
+	app, original := merged.Services[0], plan.Services[0]
+	broker, _ := merged.EnvEntry("BROKER_URL")
+	level, _ := merged.EnvEntry("LOG_LEVEL")
+	kept := slices.Equal(app.Command, original.Command) && slices.Equal(app.Healthcheck.Test, original.Healthcheck.Test) &&
+		app.Env[0].Literal == original.Env[0].Literal && broker.Value == plan.EnvFile[0].Value
+	if !kept || !slices.Equal(app.Entrypoint, []string{"/entry", "--verbose"}) || level.Value != "debug" {
+		t.Fatalf("kept %v, entrypoint %q, LOG_LEVEL %q", kept, app.Entrypoint, level.Value)
 	}
 }
