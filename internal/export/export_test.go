@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/aiulian25/composewright/internal/config"
@@ -119,13 +120,14 @@ func TestShellWritesEveryFileAsItIs(t *testing.T) {
 	written.Compose = []byte("services: {}\nCOMPOSEWRIGHT_EOF\ntouch ran-compose\n")
 	written.Env = []byte("SMTP_PASSWORD=" + hostile)
 	written.Secrets = map[string][]byte{"secrets/db_password": []byte(hostile + "no final newline")}
-	written.Config = map[string][]byte{"config/my app.conf": []byte("listen 80;\n")}
+	written.Config = map[string][]byte{"config/my app.conf": []byte("listen 80;\n"), "config/binary.dat": []byte("a\x00b\x00\n")}
 	want := map[string]struct {
 		content []byte
 		mode    fs.FileMode
 	}{
 		ComposeName: {written.Compose, fileMode}, EnvName: {written.Env, fileMode}, DeployName: {written.Deploy, fileMode},
 		"secrets/db_password": {written.Secrets["secrets/db_password"], fileMode}, "config/my app.conf": {written.Config["config/my app.conf"], ir.ConfigFileMode},
+		"config/binary.dat": {written.Config["config/binary.dat"], ir.ConfigFileMode},
 	}
 	for _, umask := range []string{"000", "022", "077"} {
 		directory := t.TempDir()
@@ -302,7 +304,7 @@ func TestWriteCommitsTheWholeBundleOrNothing(t *testing.T) {
 	defer root.Close()
 	files := map[string]file{ComposeName: {newer.Compose, fileMode}, EnvName: {newer.Env, fileMode}}
 	names := []string{ComposeName, EnvName}
-	staged, err := stage(root, names, files)
+	staged, _, err := stage(root, names, files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,5 +339,55 @@ func TestWriteCommitsTheWholeBundleOrNothing(t *testing.T) {
 	fromNewer := final[ComposeName] == string(newer.Compose) && final[EnvName] == string(newer.Env) && final[DeployName] == string(newer.Deploy)
 	if !fromOlder && !fromNewer {
 		t.Fatalf("two saves at once mixed their files: %v", final)
+	}
+}
+
+// TestFailedSavePutsLinksBackAndLeavesNoFolders: a save that replaced a
+// symbolic link before it failed puts the link back, a folder standing
+// where a file goes is refused, not replaced, and the folders a failed save
+// made in a new destination are removed again.
+func TestFailedSavePutsLinksBackAndLeavesNoFolders(t *testing.T) {
+	profile := config.Default().Profile
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "real.env"), []byte("OLD=1\n"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real.env", filepath.Join(directory, EnvName)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(directory, DeployName), dirMode); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Write(directory, profile, bundle(), true); err == nil || !strings.Contains(err.Error(), "is a folder") {
+		t.Fatalf("a folder where DEPLOY.md goes: %v", err)
+	}
+	target, err := os.Readlink(filepath.Join(directory, EnvName))
+	real, _ := os.ReadFile(filepath.Join(directory, "real.env"))
+	if err != nil || target != "real.env" || string(real) != "OLD=1\n" {
+		t.Fatalf(".env after the failed save: %q %v, real.env %q", target, err, real)
+	}
+	entries, _ := os.ReadDir(directory)
+	if len(entries) != 3 {
+		t.Fatalf("the failed save left %v", entries)
+	}
+
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	withFiles := bundle()
+	withFiles.Secrets = map[string][]byte{"secrets/db": []byte("s")}
+	withFiles.Config = map[string][]byte{"config/nested/app.conf": []byte("x"), "secrets/db/blocked": []byte("y")}
+	if _, err := Write(fresh, profile, withFiles, false); err == nil {
+		t.Fatal("a file under another file was saved")
+	}
+	left, _ := os.ReadDir(fresh)
+	if len(left) != 0 {
+		t.Fatalf("a failed save into a new folder left %v", left)
+	}
+	for _, lacking := range []error{syscall.EPERM, syscall.ENOTSUP, syscall.ENOLCK} {
+		if !unsupported(&os.LinkError{Op: "link", Err: lacking}) {
+			t.Errorf("%v is not read as an unsupported operation", lacking)
+		}
+	}
+	if unsupported(&os.LinkError{Op: "link", Err: syscall.ENOSPC}) {
+		t.Error("a full disk is read as an unsupported operation")
 	}
 }

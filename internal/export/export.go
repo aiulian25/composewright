@@ -3,7 +3,9 @@
 package export
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -38,6 +40,9 @@ const (
 	// whole bundle is in.
 	backupMarker = ".replaced-"
 )
+
+// unsupportedErrors are how a filesystem says it lacks an operation.
+var unsupportedErrors = []syscall.Errno{syscall.EPERM, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS, syscall.ENOLCK}
 
 var ErrExists = errors.New("file exists; pass --overwrite to replace it")
 
@@ -121,9 +126,18 @@ func Shell(bundle Bundle) []byte {
 	}
 	for _, name := range paths {
 		quotedName := shellQuoted(name)
-		fmt.Fprintf(&script, "printf '%%s' %s > %s\nchmod %o %s\n", shellQuoted(string(files[name].content)), quotedName, files[name].mode, quotedName)
+		fmt.Fprintf(&script, "%s > %s\nchmod %o %s\n", shellWrite(files[name].content), quotedName, files[name].mode, quotedName)
 	}
 	return []byte(script.String())
+}
+
+// shellWrite is the command that prints content exactly. A shell word
+// cannot hold a NUL byte, so content with one goes through base64.
+func shellWrite(content []byte) string {
+	if bytes.IndexByte(content, 0) < 0 {
+		return "printf '%s' " + shellQuoted(string(content))
+	}
+	return "printf '%s' " + shellQuoted(base64.StdEncoding.EncodeToString(content)) + " | base64 -d"
 }
 
 // DeployCommand is the command that starts the stack saved in directory,
@@ -194,11 +208,15 @@ func write(directory string, files map[string]file, overwrite, secrets bool) (Wr
 		return written, err
 	}
 	defer unlock()
-	staged, err := stage(root, names, files)
+	staged, made, err := stage(root, names, files)
 	if err == nil {
 		err = commit(root, names, staged, overwrite)
 	}
-	if cleanupErr := removeStaged(root, staged); err != nil || cleanupErr != nil {
+	cleanupErr := removeStaged(root, staged)
+	if err != nil {
+		cleanupErr = errors.Join(cleanupErr, removeMade(root, made))
+	}
+	if err != nil || cleanupErr != nil {
 		return written, errors.Join(err, cleanupErr)
 	}
 	for _, name := range names {
@@ -215,34 +233,72 @@ type placed struct {
 }
 
 // lockFolder holds the destination for one save at a time, so two saves
-// to one folder never interleave their files.
+// to one folder never interleave their files. A filesystem that cannot lock,
+// as some network mounts cannot, is saved to without one.
 func lockFolder(root *os.Root) (func(), error) {
 	folder, err := root.Open(currentFolder)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(folder.Fd()), syscall.LOCK_EX); err != nil { //nolint:gosec // G115: a file descriptor fits an int
+	err = syscall.Flock(int(folder.Fd()), syscall.LOCK_EX) //nolint:gosec // G115: a file descriptor fits an int
+	if err != nil && !unsupported(err) {
 		return nil, errors.Join(err, folder.Close())
 	}
 	return func() { _ = folder.Close() }, nil
 }
 
+// unsupported reports whether err says the filesystem lacks an operation,
+// such as hard links on exFAT or locks on some network mounts, rather than
+// that the operation failed.
+func unsupported(err error) bool {
+	return slices.ContainsFunc(unsupportedErrors, func(target syscall.Errno) bool { return errors.Is(err, target) })
+}
+
 // stage writes every file of the bundle in full beside where it goes,
 // before any is put in place, so a full disk or a folder that cannot be
-// made fails the save with the destination unchanged.
-func stage(root *os.Root, names []string, files map[string]file) (map[string]string, error) {
-	staged := map[string]string{}
+// made fails the save with the destination unchanged. made are the folders
+// it had to create, outermost first.
+func stage(root *os.Root, names []string, files map[string]file) (staged map[string]string, made []string, err error) {
+	staged = map[string]string{}
 	for _, name := range names {
+		made = append(made, missingFolders(root, path.Dir(name))...)
 		if err := root.MkdirAll(path.Dir(name), dirMode); err != nil {
-			return staged, err
+			return staged, made, err
 		}
 		temporaryName, err := atomicfile.StageIn(root, name, files[name].content, files[name].mode)
 		if err != nil {
-			return staged, err
+			return staged, made, err
 		}
 		staged[name] = temporaryName
 	}
-	return staged, nil
+	return staged, made, nil
+}
+
+// missingFolders are the folders on the way to folder that do not exist
+// yet, outermost first.
+func missingFolders(root *os.Root, folder string) []string {
+	var missing []string
+	prefix := ""
+	for part := range strings.SplitSeq(folder, "/") {
+		prefix = path.Join(prefix, part)
+		if _, err := root.Lstat(prefix); errors.Is(err, fs.ErrNotExist) {
+			missing = append(missing, prefix)
+		}
+	}
+	return missing
+}
+
+// removeMade removes the folders a failed save created, innermost first; one
+// that something else has since written into stays.
+func removeMade(root *os.Root, made []string) error {
+	var err error
+	for _, folder := range slices.Backward(made) {
+		removeErr := root.Remove(folder)
+		if removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) && !errors.Is(removeErr, syscall.ENOTEMPTY) {
+			err = errors.Join(err, removeErr)
+		}
+	}
+	return err
 }
 
 // commit puts every staged file in place, or none: a file that appeared
@@ -270,31 +326,58 @@ func commit(root *os.Root, names []string, staged map[string]string, overwrite b
 	return cleanupErr
 }
 
-// place puts one staged file at name. Without overwrite it is linked
-// there, which fails rather than replace a file; with overwrite a file
-// already there is first kept under a backup name, returned.
+// place puts one staged file at name and returns the name its predecessor
+// is kept under, if it had one.
 func place(root *os.Root, name, temporaryName string, overwrite bool) (string, error) {
 	if !overwrite {
-		err := root.Link(temporaryName, name)
-		if errors.Is(err, fs.ErrExist) {
-			return "", fmt.Errorf("%s: %w", name, ErrExists)
-		}
-		return "", err
+		return "", placeNew(root, name, temporaryName)
 	}
-	backup := ""
-	if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
-		backup = name + backupMarker + rand.Text()
-		if err := root.Link(name, backup); err != nil {
-			return "", err
-		}
+	backup, err := setAside(root, name)
+	if err != nil {
+		return "", err
 	}
 	if err := root.Rename(temporaryName, name); err != nil {
-		if backup != "" {
-			err = errors.Join(err, root.Remove(backup))
-		}
-		return "", err
+		return "", errors.Join(err, rollback(root, []placed{{name: name, backup: backup}}))
 	}
 	return backup, nil
+}
+
+// placeNew links the staged file at name, which fails rather than replace
+// a file. Where the filesystem has no links it checks and renames instead.
+func placeNew(root *os.Root, name, temporaryName string) error {
+	err := root.Link(temporaryName, name)
+	if err != nil && unsupported(err) {
+		if _, statErr := root.Lstat(name); !errors.Is(statErr, fs.ErrNotExist) {
+			return fmt.Errorf("%s: %w", name, ErrExists)
+		}
+		return root.Rename(temporaryName, name)
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s: %w", name, ErrExists)
+	}
+	return err
+}
+
+// setAside keeps what is at name under a backup name until the whole
+// bundle is in, and returns that name; nothing there needs none. A file is
+// kept by a hard link, so name is never missing; a symbolic link, or a file
+// where links are unsupported, is moved. A folder is never replaced.
+func setAside(root *os.Root, name string) (string, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%s is a folder, not a file", name)
+	}
+	backup := name + backupMarker + rand.Text()
+	if info.Mode().IsRegular() && root.Link(name, backup) == nil {
+		return backup, nil
+	}
+	return backup, root.Rename(name, backup)
 }
 
 // rollback puts back, newest first, what a failed commit replaced, and
@@ -306,7 +389,9 @@ func rollback(root *os.Root, done []placed) error {
 			err = errors.Join(err, root.Rename(file.backup, file.name))
 			continue
 		}
-		err = errors.Join(err, root.Remove(file.name))
+		if removeErr := root.Remove(file.name); !errors.Is(removeErr, fs.ErrNotExist) {
+			err = errors.Join(err, removeErr)
+		}
 	}
 	return err
 }
