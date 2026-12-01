@@ -17,10 +17,8 @@ const (
 	maskPattern      = `<redacted(?:-\d+)?>`
 	privateKeyMask   = "<redacted private key>"
 	minimumKnownSize = 4
-	// escapedDollar is how Compose and a shell write a literal $, and
-	// literalMarker what stands for it while references are taken out.
+	// escapedDollar is how Compose and a shell write a literal $.
 	escapedDollar = "$$"
-	literalMarker = "\x00"
 	errorOperator = "?"
 	// referenceJoiners join references, as in ${HOST}:${PORT}/${PATH}.
 	referenceJoiners = ":/@.,-_"
@@ -39,20 +37,22 @@ var textOnlyWords = []string{"URL", "URI"}
 
 var (
 	assignment = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_.-]*)("?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"',;]+)`)
-	userInfo   = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+):([^/\s@]+)@`)
-	bearer     = regexp.MustCompile(`(?i)(bearer\s+)[a-z0-9._~+/=-]{8,}`)
+	userInfo   = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]*):([^/\s@]+)@`)
+	bearer     = regexp.MustCompile(`(?i)((?:bearer|basic)\s+)[a-z0-9._~+/=-]{8,}`)
+	// userFlag is a client's -u user:password, and secretFlag an option
+	// such as --password followed by its value as the next word.
+	userFlag   = regexp.MustCompile(`((?:^|\s)(?:-u|--user)\s+[^\s:]+:)(\S+)`)
+	secretFlag = regexp.MustCompile(`(?i)(--(?:password|passwd|pass|token|secret|api-key|apikey)\s+)(\S+)`)
+	numeric    = regexp.MustCompile(`^\d+$`)
 	privateKey = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`)
-	// expansion is one innermost $NAME or ${NAME}, or ${NAME} with an
-	// operator such as :- and what follows it: a default or an alternative
-	// value is a value too, and an inner expansion is matched first.
-	expansion = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=?+])([^{}$]*))?\}|\$[A-Za-z_][A-Za-z0-9_]*`)
 	// referencedName names each variable a value expands.
 	referencedName = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)`)
 	masked         = regexp.MustCompile(maskPattern)
 	wholeMask      = regexp.MustCompile(`^` + maskPattern + `$`)
-	// filePath is a path to a file, such as key="/path/to/key.pem": an
-	// example, never secret material, which has no dot in base64.
-	filePath = regexp.MustCompile(`^\.{0,2}/[\w./-]*\.\w+$`)
+	// filePath is a path to a file in a folder, such as
+	// key="/path/to/key.pem": an example, never secret material, which has
+	// no dot in base64. A single ./name.ext could as well be a password.
+	filePath = regexp.MustCompile(`^\.{0,2}/[\w.-]+/[\w./-]*\.\w+$`)
 )
 
 // Masker masks secrets as Value and Text do, but gives each distinct secret
@@ -83,8 +83,8 @@ func IsMask(value string) bool {
 	return wholeMask.MatchString(value)
 }
 
-// hasMask reports whether text holds a mask.
-func hasMask(text string) bool {
+// HasMask reports whether text holds a mask.
+func HasMask(text string) bool {
 	return masked.MatchString(text)
 }
 
@@ -111,6 +111,8 @@ func (masker *Masker) Text(text string) string {
 		return parts[1] + ":" + masker.mask(parts[2]) + "@"
 	})
 	text = bearer.ReplaceAllString(text, "${1}"+Mask)
+	text = userFlag.ReplaceAllStringFunc(text, func(match string) string { return maskedWord(userFlag, match) })
+	text = secretFlag.ReplaceAllStringFunc(text, func(match string) string { return maskedWord(secretFlag, match) })
 	return assignment.ReplaceAllStringFunc(text, redactAssignment)
 }
 
@@ -143,16 +145,18 @@ func (masker *Masker) Value(name, value string) string {
 	if IsSecretName(name) {
 		return masker.secret(value)
 	}
-	value = masker.maskDefaults(value, namesSecret(value))
-	if OnlyReferences(value) {
-		return value
+	expanded, only := masker.expand(value, namesSecret(value), true)
+	if only {
+		return expanded
 	}
-	return masker.Text(value)
+	return masker.Text(expanded)
 }
 
 // Secret redacts the value of a secret, whatever its name: one that only
-// refers to other variables keeps the references, with every default and
-// alternative value masked, and any other is masked whole.
+// refers to other variables as ${NAME} keeps the references, with every
+// default and alternative value masked, and any other is masked whole. A
+// bare $word is masked too: it could be a password that starts with a
+// dollar sign.
 func Secret(value string) string {
 	return (*Masker)(nil).secret(value)
 }
@@ -161,25 +165,11 @@ func (masker *Masker) secret(value string) string {
 	if value == "" || IsMask(value) {
 		return value
 	}
-	value = masker.maskDefaults(value, true)
-	if OnlyReferences(value) {
-		return value
+	expanded, only := masker.expand(value, true, false)
+	if only {
+		return expanded
 	}
 	return masker.mask(value)
-}
-
-// OnlyReferences reports whether value is nothing but variable expansions,
-// such as ${DB_HOST}:${DB_PORT:-5432}, with no text between them; an
-// escaped $$ is literal text.
-func OnlyReferences(value string) bool {
-	rest := strings.ReplaceAll(value, escapedDollar, literalMarker)
-	for {
-		reduced := expansion.ReplaceAllString(rest, "")
-		if reduced == rest {
-			return strings.TrimFunc(reduced, isReferenceJoiner) == ""
-		}
-		rest = reduced
-	}
 }
 
 // isReferenceJoiner is punctuation that joins references without carrying
@@ -194,20 +184,15 @@ func namesSecret(value string) bool {
 	return slices.ContainsFunc(referencedName.FindAllStringSubmatch(value, -1), func(match []string) bool { return IsSecretName(match[1]) })
 }
 
-// maskDefaults masks the default and alternative values in value's
-// expansions that stand in for a secret: every one when secret, else those
-// of a variable whose name sounds secret. A ${NAME:?message} keeps its
-// message, which Compose shows instead of a value.
-func (masker *Masker) maskDefaults(value string, secret bool) string {
-	return expansion.ReplaceAllStringFunc(value, func(match string) string {
-		parts := expansion.FindStringSubmatch(match)
-		name, operator, fallback := parts[1], parts[2], parts[3]
-		standsIn := secret || IsSecretName(name)
-		if !standsIn || fallback == "" || IsMask(fallback) || strings.HasSuffix(operator, errorOperator) {
-			return match
-		}
-		return "${" + name + operator + masker.mask(fallback) + "}"
-	})
+// maskedWord masks the word a credential pattern captures second, unless
+// it is a mask, a number such as a uid, or only refers to variables.
+func maskedWord(pattern *regexp.Regexp, match string) string {
+	parts := pattern.FindStringSubmatch(match)
+	word := parts[2]
+	if _, only := (*Masker)(nil).expand(word, true, true); only || HasMask(word) || numeric.MatchString(word) {
+		return match
+	}
+	return parts[1] + Mask
 }
 
 func redactAssignment(match string) string {
@@ -217,11 +202,12 @@ func redactAssignment(match string) string {
 		return match
 	}
 	unquoted := strings.Trim(value, `"'`)
-	if unquoted == "" || hasMask(unquoted) || filePath.MatchString(unquoted) {
+	if unquoted == "" || HasMask(unquoted) || filePath.MatchString(unquoted) {
 		return match
 	}
-	if OnlyReferences(unquoted) {
-		return name + separator + (*Masker)(nil).maskDefaults(value, true)
+	expanded, only := (*Masker)(nil).expand(unquoted, true, !hasToken(name, secretWords))
+	if only {
+		return name + separator + strings.Replace(value, unquoted, expanded, 1)
 	}
 	return name + separator + Mask
 }

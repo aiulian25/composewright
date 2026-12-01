@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIsSecretName(t *testing.T) {
@@ -121,7 +122,10 @@ func TestReferencesKeepNoSecretDefault(t *testing.T) {
 		{"DB_PASSWORD", "${PG:-hunter2}", "${PG:-" + Mask + "}"},
 		{"DB_PASSWORD", "${PG:+hunter2}", "${PG:+" + Mask + "}"},
 		{"DB_PASSWORD", "${A:-${B:-hunter2}}", "${A:-${B:-" + Mask + "}}"},
-		{"DB_PASSWORD", "$hunter2x", "$hunter2x"},
+		{"DB_PASSWORD", "$hunter2x", Mask},
+		{"DB_PASSWORD", "---", Mask},
+		{"DB_PASSWORD", "${A:-literal${B}}", "${A:-" + Mask + "${B}}"},
+		{"DB_HOST", "$DB_HOST_NAME", "$DB_HOST_NAME"},
 		{"DB_PASSWORD", "$$hunter2", Mask},
 		{"DB_PASSWORD", "${PG}hunter2", Mask},
 		{"DB_PASSWORD", "${PG:?set the password}", "${PG:?set the password}"},
@@ -142,3 +146,54 @@ func TestReferencesKeepNoSecretDefault(t *testing.T) {
 		t.Errorf("Text: %q", text)
 	}
 }
+
+// TestSecretsThatLookLikeReferencesAreMasked: a password that starts with a
+// dollar sign reads as a bare variable reference, so for a secret only the
+// braced form is kept; and the client and URL spellings of a credential that
+// carry no name are masked too, while a uid and a path in a folder stay.
+func TestSecretsThatLookLikeReferencesAreMasked(t *testing.T) {
+	masked := []string{
+		"POSTGRES_PASSWORD=$uperSecret1", "API_TOKEN=$Tr0ub4dor", "SECRET_KEY=$abc$def$ghi", "PASSWORD=./Hunter2.Hunter2",
+		"curl -u admin:Hunter2Hunter2 http://localhost", "app --password Hunter2Hunter2", "redis://:Hunter2Hunter2@cache:6379",
+		"Authorization: Basic YWRtaW46SHVudGVyMkh1bnRlcjI=",
+	}
+	for _, text := range masked {
+		if got := Text(text); got == text || !strings.Contains(got, Mask) {
+			t.Errorf("Text(%q) = %q, not masked", text, got)
+		}
+	}
+	kept := []string{"POSTGRES_PASSWORD=${PG_PASSWORD}", "DATABASE_URL=$DB_URL", "docker run -u 1000:1000 app", "TLS_KEY=/etc/ssl/private/app.pem",
+		"app --password ${APP_PASSWORD}"}
+	for _, text := range kept {
+		if got := Text(text); got != text {
+			t.Errorf("Text(%q) = %q, want it kept", text, got)
+		}
+	}
+	if got := Secret("$uperSecret1"); got != Mask {
+		t.Errorf("Secret kept a dollar-led password: %q", got)
+	}
+}
+
+// TestDeepNestingIsReadInLinearTime: a value nested tens of thousands deep,
+// as a hostile README can hold, is redacted in time that grows with its
+// size, not with the square of its depth: four times the depth takes far
+// less than sixteen times as long.
+func TestDeepNestingIsReadInLinearTime(t *testing.T) {
+	redact := func(depth int) time.Duration {
+		value := "PASSWORD=" + strings.Repeat("${A:-", depth) + "x" + strings.Repeat("}", depth)
+		started := time.Now()
+		Text(value)
+		Value("NOTE", value)
+		return time.Since(started)
+	}
+	const depth, factor = 4_000, 4
+	redact(depth)
+	shallow, deep := redact(depth), redact(depth*factor)
+	if deep > shallow*factor*linearSlack {
+		t.Fatalf("depth %d took %v and depth %d took %v: more than linear", depth, shallow, depth*factor, deep)
+	}
+}
+
+// linearSlack is how far above a straight line a timing may fall before it
+// is read as quadratic, which would be factor times more again.
+const linearSlack = 2
