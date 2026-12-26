@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/aiulian25/composewright/internal/extract"
 	"github.com/aiulian25/composewright/internal/ir"
@@ -34,6 +35,9 @@ type Assistant struct {
 	provider       Provider
 	model          string
 	maxInputTokens int
+	calls          atomic.Int64
+	inputTokens    atomic.Int64
+	outputTokens   atomic.Int64
 }
 
 func NewAssistant(provider Provider, model string, maxInputTokens int) *Assistant {
@@ -133,7 +137,16 @@ func (assistant *Assistant) ask(ctx context.Context, task string, blocks []block
 		call.Model = response.Model
 	}
 	call.InputTokens, call.OutputTokens = response.InputTokens, response.OutputTokens
+	assistant.calls.Add(1)
+	assistant.inputTokens.Add(int64(response.InputTokens))
+	assistant.outputTokens.Add(int64(response.OutputTokens))
 	return strings.TrimSpace(response.Text), call, err
+}
+
+// Use is how many requests the assistant sent and the tokens they took,
+// as the provider counted them.
+func (assistant *Assistant) Use() (calls, inputTokens, outputTokens int64) {
+	return assistant.calls.Load(), assistant.inputTokens.Load(), assistant.outputTokens.Load()
 }
 
 // repairLogs shares the log budget equally between the output of `compose

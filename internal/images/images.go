@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -88,6 +89,8 @@ type Inspector struct {
 	// platformChosen says the profile names the platform, so an image
 	// lacking it is the policy's to report, not an unreadable config.
 	platformChosen bool
+	cacheHits      atomic.Int64
+	cacheMisses    atomic.Int64
 }
 
 // Options are how an inspector reads images.
@@ -114,9 +117,17 @@ func NewInspector(guard *netguard.Guard, cache Cache, options Options) *Inspecto
 // Results are cached for a day.
 func (inspector *Inspector) Inspect(ctx context.Context, image ir.Image) (Metadata, error) {
 	if cached, found := inspector.cached(ctx, image.TaggedReference()); found {
+		inspector.cacheHits.Add(1)
 		return cached, nil
 	}
+	inspector.cacheMisses.Add(1)
 	return inspector.Fresh(ctx, image)
+}
+
+// CacheUse is how many images Inspect answered from the cache and how
+// many it had to ask a registry about.
+func (inspector *Inspector) CacheUse() (hits, misses int64) {
+	return inspector.cacheHits.Load(), inspector.cacheMisses.Load()
 }
 
 // Fresh is Inspect past the cache, for a tag that may have moved since it

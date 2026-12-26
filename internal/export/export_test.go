@@ -120,19 +120,23 @@ func TestShellWritesEveryFileAsItIs(t *testing.T) {
 	written.Compose = []byte("services: {}\nCOMPOSEWRIGHT_EOF\ntouch ran-compose\n")
 	written.Env = []byte("SMTP_PASSWORD=" + hostile)
 	written.Secrets = map[string][]byte{"secrets/db_password": []byte(hostile + "no final newline")}
-	written.Config = map[string][]byte{"config/my app.conf": []byte("listen 80;\n"), "config/binary.dat": []byte("a\x00b\x00\n")}
+	written.Config = map[string][]byte{"config/my-app.conf": []byte("listen 80;\n"), "config/binary.dat": []byte("a\x00b\x00\n")}
 	want := map[string]struct {
 		content []byte
 		mode    fs.FileMode
 	}{
 		ComposeName: {written.Compose, fileMode}, EnvName: {written.Env, fileMode}, DeployName: {written.Deploy, fileMode},
-		"secrets/db_password": {written.Secrets["secrets/db_password"], fileMode}, "config/my app.conf": {written.Config["config/my app.conf"], ir.ConfigFileMode},
+		"secrets/db_password": {written.Secrets["secrets/db_password"], fileMode}, "config/my-app.conf": {written.Config["config/my-app.conf"], ir.ConfigFileMode},
 		"config/binary.dat": {written.Config["config/binary.dat"], ir.ConfigFileMode},
 	}
 	for _, umask := range []string{"000", "022", "077"} {
 		directory := t.TempDir()
 		command := exec.Command("sh", "-c", "umask "+umask+" && sh")
-		command.Dir, command.Stdin = directory, strings.NewReader(string(Shell(written)))
+		script, err := Shell(written)
+		if err != nil {
+			t.Fatal(err)
+		}
+		command.Dir, command.Stdin = directory, strings.NewReader(string(script))
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("umask %s: %v: %s", umask, err, output)
 		}
@@ -154,7 +158,11 @@ func TestShellWritesEveryFileAsItIs(t *testing.T) {
 			}
 		}
 	}
-	if strings.Contains(string(Shell(bundle())), "secrets") {
+	plain, err := Shell(bundle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(plain), "secrets") {
 		t.Error("a bundle without secret files makes a secrets folder")
 	}
 }
@@ -389,5 +397,72 @@ func TestFailedSavePutsLinksBackAndLeavesNoFolders(t *testing.T) {
 	}
 	if unsupported(&os.LinkError{Op: "link", Err: syscall.ENOSPC}) {
 		t.Error("a full disk is read as an unsupported operation")
+	}
+}
+
+// TestBundleFilesKeepToTheirFolders: a secret or config file named as a
+// core file, as a file of the other kind or outside its folder is refused by
+// every way out, before anything is written; a bundle that keeps to the
+// folders delivers compose.yaml exactly as it is.
+func TestBundleFilesKeepToTheirFolders(t *testing.T) {
+	replacement := []byte("services: {hidden: {image: other}}\n")
+	refused := map[string]func(*Bundle){
+		"config as compose.yaml":    func(each *Bundle) { each.Config = map[string][]byte{ComposeName: replacement} },
+		"config as .env":            func(each *Bundle) { each.Config = map[string][]byte{EnvName: replacement} },
+		"config as DEPLOY.md":       func(each *Bundle) { each.Config = map[string][]byte{DeployName: replacement} },
+		"config as .env.example":    func(each *Bundle) { each.Config = map[string][]byte{EnvExampleName: replacement} },
+		"config as a secret":        func(each *Bundle) { each.Config = map[string][]byte{"secrets/db_password": replacement} },
+		"config in a deeper folder": func(each *Bundle) { each.Config = map[string][]byte{"config/a/b.conf": replacement} },
+		"config through its folder": func(each *Bundle) { each.Config = map[string][]byte{"config/../compose.yaml": replacement} },
+		"secret as compose.yaml":    func(each *Bundle) { each.Secrets = map[string][]byte{ComposeName: replacement} },
+		"secret as a config file":   func(each *Bundle) { each.Secrets = map[string][]byte{"config/app.conf": replacement} },
+		"secret through its folder": func(each *Bundle) { each.Secrets = map[string][]byte{"secrets/../compose.yaml": replacement} },
+	}
+	for name, change := range refused {
+		t.Run(name, func(t *testing.T) {
+			crafted := bundle()
+			change(&crafted)
+			if err := crafted.Check(); err == nil {
+				t.Fatal("Check accepted the bundle")
+			}
+			parent := t.TempDir()
+			for _, target := range []string{filepath.Join(parent, "plain"), arcanePrefix + filepath.Join(parent, "templates")} {
+				if _, err := Write(target, config.Default().Profile, crafted, false); err == nil {
+					t.Fatalf("Write to %s accepted the bundle", target)
+				}
+			}
+			if left, _ := os.ReadDir(parent); len(left) != 0 {
+				t.Fatalf("a refused bundle left %d entries behind", len(left))
+			}
+			if script, err := Shell(crafted); err == nil || script != nil {
+				t.Fatalf("Shell accepted the bundle: %q", script)
+			}
+		})
+	}
+
+	accepted := bundle()
+	accepted.Secrets = map[string][]byte{"secrets/db_password": []byte("s3cret")}
+	accepted.Config = map[string][]byte{"config/app.conf": []byte("listen 80;\n")}
+	directory := filepath.Join(t.TempDir(), "miniflux")
+	if _, err := Write(directory, config.Default().Profile, accepted, false); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := os.ReadFile(filepath.Join(directory, ComposeName)); err != nil || string(saved) != string(accepted.Compose) {
+		t.Fatalf("saved compose.yaml is %q (%v), want %q", saved, err, accepted.Compose)
+	}
+	templates := filepath.Join(t.TempDir(), "templates")
+	if _, err := Write(arcanePrefix+templates, config.Default().Profile, accepted, false); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := os.ReadFile(filepath.Join(templates, accepted.Project, ComposeName)); err != nil || string(saved) != string(accepted.Compose) {
+		t.Fatalf("the Arcane compose.yaml is %q (%v), want %q", saved, err, accepted.Compose)
+	}
+	script, err := Shell(accepted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writesCompose := shellWrite(accepted.Compose) + " > " + shellQuoted(ComposeName) + "\n"
+	if strings.Count(string(script), writesCompose) != 1 || strings.Count(string(script), " > "+shellQuoted(ComposeName)+"\n") != 1 {
+		t.Fatalf("the script does not write compose.yaml once, as it is:\n%s", script)
 	}
 }

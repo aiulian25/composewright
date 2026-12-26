@@ -177,7 +177,35 @@ func TestGitHubSubprojectHonorsSCMAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	location, _, _ := ParseGitHubLocation("https://github.com/acme/mono/tree/main/apps/api")
-	if _, err := GitHubSubproject(context.Background(), guard, "dummy-token", location, "", nil); !errors.Is(err, netguard.ErrHostNotAllowed) {
+	if _, err := GitHubSubproject(context.Background(), guard, "dummy-token", location, "", nil, Retrieval{}); !errors.Is(err, netguard.ErrHostNotAllowed) {
 		t.Fatalf("tree intake bypassed SCM allowlist: %v", err)
+	}
+}
+
+// TestRepositoryURL: a tree or blob link, as fetched or as a stored project
+// keeps it, names the same repository as its root link; other sources keep
+// their URL.
+func TestRepositoryURL(t *testing.T) {
+	const root = "https://github.com/example/app"
+	cases := map[string]string{
+		root:                                    root,
+		root + "/tree/main/apps/web":            root,
+		root + "/tree/v1.2.3":                   root,
+		root + "/blob/main/deploy/compose.yaml": root,
+		root + "/tree/main/a%20b":               root,
+		"https://github.com/example/tree":       "https://github.com/example/tree",
+		"https://codeberg.org/example/app":      "https://codeberg.org/example/app",
+		"https://gitlab.com/group/sub/app":      "https://gitlab.com/group/sub/app",
+		"/srv/uploads/app":                      "/srv/uploads/app",
+		"":                                      "",
+	}
+	for stored, want := range cases {
+		source := &Source{URL: stored}
+		if got := source.RepositoryURL(); got != want {
+			t.Errorf("RepositoryURL of %q = %q, want %q", stored, got, want)
+		}
+		if source.URL != stored {
+			t.Errorf("RepositoryURL changed the source's URL to %q", source.URL)
+		}
 	}
 }

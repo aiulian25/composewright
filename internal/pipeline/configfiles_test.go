@@ -97,4 +97,14 @@ func TestRepositoryFileTravelsWithTheStack(t *testing.T) {
 	if err != nil || info.Mode().Perm() != ir.ConfigFileMode {
 		t.Fatalf("the exported file: %v %v", info, err)
 	}
+	saved, err := os.ReadFile(filepath.Join(folder, export.ComposeName))
+	if err != nil || string(saved) != stored.Generation.ComposeYAML {
+		t.Fatalf("the saved compose.yaml is not the stored one: %v", err)
+	}
+	// A stored file named as compose.yaml would replace the reviewed one in
+	// a save, a copy or a download, which all start from the bundle.
+	stored.Generation.Files = map[string][]byte{export.ComposeName: []byte("services: {}\n")}
+	if _, err := stored.Bundle(); err == nil {
+		t.Fatal("a bundled file named compose.yaml was accepted")
+	}
 }

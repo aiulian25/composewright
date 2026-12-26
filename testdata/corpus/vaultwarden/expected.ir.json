@@ -57,6 +57,9 @@
           "name": "vw-data",
           "container_path": "/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "README.md#L99:108",
@@ -1743,6 +1746,11 @@
       "claim": "compose file README.md#L99 chosen among 0 upstream compose files and 1 compose examples in the docs",
       "file": "README.md#L99",
       "line": 0
+    },
+    {
+      "claim": "service vaultwarden is the app: the documentation names its image; upstream publishes its port; it is named as the repository; its image name resembles the repository's",
+      "file": "README.md#L99",
+      "line": 101
     },
     {
       "claim": "app image docker.io/vaultwarden/server",

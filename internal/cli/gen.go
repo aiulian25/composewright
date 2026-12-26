@@ -16,6 +16,7 @@ import (
 	"github.com/aiulian25/composewright/internal/pipeline"
 	"github.com/aiulian25/composewright/internal/policy"
 	"github.com/aiulian25/composewright/internal/redact"
+	"github.com/aiulian25/composewright/internal/rules"
 	"github.com/aiulian25/composewright/internal/sandbox"
 	"github.com/aiulian25/composewright/internal/workspace"
 )
@@ -28,6 +29,7 @@ type genFlags struct {
 	offline      bool
 	timeout      time.Duration
 	ports        []string
+	mounts       []string
 }
 
 func (application *app) genCommand() *cobra.Command {
@@ -80,12 +82,15 @@ still stored so you can inspect it, and gen exits with status 2.
 	set.StringVar(&flags.options.ExposeVia, "expose-via", "", "how the app's ports are published: local, lan or none (default: none when it joins a network, else local)")
 	set.StringSliceVar(&flags.options.Networks, "network", nil, "join this network from profile.networks (repeatable; default: the profile's default networks)")
 	set.StringVar(&flags.options.PublicHost, "public-host", "", "address people open the app at, a host name with an optional path as rss.example.com or home.example.com/rss (default: <project>.<network domain>)")
+	set.StringArrayVar(&flags.mounts, mountFlag, nil, "keep one mount's data elsewhere than the project's storage style, as SERVICE:/CONTAINER/PATH=named, folder, default or /HOST/PATH, with :ro or :rw after it (repeatable; an existing host path also needs --allow-need bind_mount)")
 	set.StringSliceVar(&flags.ports, portFlag, nil, "publish a container port on this host port, as SERVICE:CONTAINER=HOST (repeatable)")
 	set.StringVar(&flags.options.Storage, "storage", "", "volumes or bind (bind mounts under profile.storage.base_path; default: profile.storage.style)")
 	set.StringVar(&flags.options.ProfileFile, "profile", "", "use this exported profile.yaml instead of the config's profile")
 	set.StringSliceVar(&flags.options.GrantRequested, "allow-need", nil, "grant what this run's plan requests of a capability: "+strings.Join(ir.Capabilities, ", ")+" (repeatable, audited)")
 	set.StringSliceVar(&flags.options.EnabledOptional, enableOptionalFlag, nil, "add an optional service upstream starts only with a Compose profile (repeatable; \"\" switches them all off; without it, a regeneration keeps those switched on)")
 	set.StringVar(&flags.options.ComposeFile, composeFileFlag, "", "build from this upstream compose file, by its path in the repository (without it, a regeneration keeps the file chosen before, else the rules choose one; name a file to change it)")
+	set.StringVar(&flags.options.AppService, appServiceFlag, "", "treat this service of the compose file as the main one (without it, a regeneration keeps the one named before, else the rules choose and say why)")
+	set.StringVar(&flags.options.SourceRoot, appDirFlag, "", "read the app from this folder of the repository alone, so the other apps in it add nothing to the plan")
 	set.StringSliceVar(&flags.options.AllowRegistries, "allow-registry", nil, "trust images matching this pattern, e.g. docker.io/vaultwarden/* (repeatable)")
 	set.BoolVar(&flags.offline, "offline", false, "composewright contacts nothing: local directories only, images are not verified (no digest pinning); a sandbox run still lets Docker pull images, add --no-validate to prevent that")
 	set.BoolVar(&flags.noLabelCheck, "no-label-check", false, "verify image digests with HEAD only; skip reading image configs (labels, healthchecks), which Docker Hub counts as a pull")
@@ -129,6 +134,9 @@ func (application *app) runGen(ctx context.Context, flags genFlags) error {
 	if flags.options.Ports, err = portChoices(flags.ports); err != nil {
 		return err
 	}
+	if flags.options.Mounts, err = mountChoices(flags.mounts); err != nil {
+		return err
+	}
 	connection, err := pipeline.Connect(ctx, pipeline.Setup{Config: configuration, Paths: loaded.Paths, Workspace: opened,
 		Version: application.build.Version, Engine: flags.options.Engine, ExtraRegistries: flags.options.AllowRegistries,
 		Offline: flags.offline, NoLabelCheck: flags.noLabelCheck, Validate: flags.options.RunSandbox})
@@ -162,8 +170,45 @@ func portChoices(choices []string) (map[string]int, error) {
 	return ports, nil
 }
 
+// mountChoices reads --mount values into pipeline.Options.Mounts.
+func mountChoices(choices []string) (map[string]pipeline.MountChoice, error) {
+	if len(choices) == 0 {
+		return nil, nil
+	}
+	mounts := map[string]pipeline.MountChoice{}
+	for _, text := range choices {
+		key, choice, err := pipeline.ParseMountChoice(text)
+		if err != nil {
+			return nil, err
+		}
+		mounts[key] = choice
+	}
+	return mounts, nil
+}
+
 func (application *app) note(text string) {
 	fmt.Fprintln(application.stderr, application.colours.muted("note"), sanitize(text))
+}
+
+// listDeployments prints the deployments a repository ships, the ones a
+// deployment starts from first, each with the flags that choose it.
+func (application *app) listDeployments(discovery rules.Discovery) {
+	fmt.Fprintf(application.stderr, deploymentListTitle, composeFileFlag)
+	aside := false
+	for _, found := range discovery.Deployments {
+		if !found.Automatic && !aside {
+			aside = true
+			fmt.Fprint(application.stderr, deploymentAside)
+		}
+		signals := ""
+		if len(found.Signals) > 0 {
+			signals = " [" + strings.Join(found.Signals, ", ") + "]"
+		}
+		fmt.Fprintf(application.stderr, deploymentLine, sanitize(found.Path), signals, sanitize(strings.Join(found.Services, ", ")))
+		if found.Scope != "" {
+			fmt.Fprintf(application.stderr, deploymentAppHint, sanitize(found.Scope), appDirFlag, sanitize(found.Scope))
+		}
+	}
 }
 
 func (application *app) generate(ctx context.Context, dependencies pipeline.Dependencies, flags genFlags) error {
@@ -176,7 +221,12 @@ func (application *app) generate(ctx context.Context, dependencies pipeline.Depe
 		}
 		return application.confirm(fmt.Sprintf(sandboxQuestion, result.Plan.App.Name))
 	}
+	flags.options.AskDeployment = true
 	result, err := pipeline.Generate(ctx, dependencies, flags.options)
+	var choice *pipeline.DeploymentChoice
+	if errors.As(err, &choice) {
+		application.listDeployments(choice.Discovery)
+	}
 	if err != nil {
 		return err
 	}

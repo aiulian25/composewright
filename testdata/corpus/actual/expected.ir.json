@@ -43,6 +43,9 @@
           "name": "actual-data",
           "container_path": "/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "packages/sync-server/docker-compose.yml:21",
@@ -218,6 +221,11 @@
       "claim": "compose file packages/sync-server/docker-compose.yml chosen among 2 upstream compose files",
       "file": "packages/sync-server/docker-compose.yml",
       "line": 1
+    },
+    {
+      "claim": "service actual_server is the app: upstream publishes its port; its image name resembles the repository's",
+      "file": "packages/sync-server/docker-compose.yml",
+      "line": 2
     },
     {
       "claim": "app image docker.io/actualbudget/actual-server",

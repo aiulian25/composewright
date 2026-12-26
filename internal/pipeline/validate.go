@@ -80,10 +80,15 @@ func validationLoop(ctx context.Context, dependencies Dependencies, options Opti
 	}
 	limit := max(options.MaxIterations, 1)
 	for iteration := first; ; iteration++ {
+		leaveSandbox, err := dependencies.enter(ctx, ClassSandbox, StepValidate)
+		if err != nil {
+			return observer.failed(StepValidate, err)
+		}
 		observer.step(StepValidate, StateRunning, fmt.Sprintf("run %d of at most %d", iteration, limit))
 		input := sandboxInput(result.Plan, result.Files, result.Values, iteration, options.BenignLogPatterns)
 		input.Live = observer.Line
 		verdict, err := runner.Validate(ctx, input)
+		leaveSandbox()
 		if err != nil {
 			return observer.failed(StepValidate, err)
 		}
@@ -206,13 +211,21 @@ func repair(ctx context.Context, dependencies Dependencies, options Options, res
 // from the plan; call is the repairer's even when its answer is no repair,
 // and rejected says what was left out.
 func repaired(ctx context.Context, dependencies Dependencies, options Options, result *Result, verdict sandbox.Verdict) (call llm.Call, rejected []string, err error) {
+	leaveModel, err := dependencies.enter(ctx, ClassModel, StepRepair)
+	if err != nil {
+		return call, nil, err
+	}
 	proposal, call, err := dependencies.Repairer.Repair(ctx, result.Plan, verdict)
+	leaveModel()
 	if err != nil {
 		return call, nil, fmt.Errorf("%w: %w", ErrNoRepair, err)
 	}
 	plan, rejected := ir.MergeRepair(result.Plan, proposal)
 	for _, key := range setHostPorts(plan, options.Ports, chosenPort) {
 		result.Notices = append(result.Notices, fmt.Sprintf(unmatchedPortNote, key))
+	}
+	for _, key := range setMounts(plan, options.Mounts) {
+		result.Notices = append(result.Notices, fmt.Sprintf(unmatchedMountNote, key))
 	}
 	if samePlan(plan, result.Plan) {
 		return call, rejected, fmt.Errorf("%w: it changes nothing a repair may change", ErrNoRepair)
@@ -232,6 +245,17 @@ func repaired(ctx context.Context, dependencies Dependencies, options Options, r
 // Revalidate runs a stored project's latest generation once more, as the
 // `validate` command asks; it never repairs.
 func Revalidate(ctx context.Context, dependencies Dependencies, name string) (*Stored, sandbox.Verdict, error) {
+	timed, dependencies := measured(dependencies)
+	// A test run on its own reports no steps: the whole of it is the
+	// validation.
+	timed.step(Step{Name: StepValidate, State: StateRunning})
+	stored, verdict, err := revalidate(ctx, dependencies, name)
+	timed.step(Step{Name: StepValidate, State: StateDone})
+	timed.record(ctx, dependencies, RunValidate, "", name, err)
+	return stored, verdict, err
+}
+
+func revalidate(ctx context.Context, dependencies Dependencies, name string) (*Stored, sandbox.Verdict, error) {
 	stored, err := Load(ctx, dependencies.Workspace, name)
 	if err != nil {
 		return nil, sandbox.Verdict{}, err
@@ -251,7 +275,12 @@ func Revalidate(ctx context.Context, dependencies Dependencies, name string) (*S
 		return stored, sandbox.Verdict{}, err
 	}
 	files := Files{Compose: []byte(stored.Generation.ComposeYAML), Env: env, Config: stored.Generation.Files}
+	leaveSandbox, err := dependencies.enter(ctx, ClassSandbox, StepValidate)
+	if err != nil {
+		return stored, sandbox.Verdict{}, err
+	}
 	verdict, err := dependencies.Sandbox.Validate(ctx, sandboxInput(stored.Plan, files, stored.Values, stored.Generation.Iteration, stored.Options.BenignLogPatterns))
+	leaveSandbox()
 	if err != nil {
 		return stored, verdict, err
 	}
@@ -475,12 +504,13 @@ func samePlan(left, right *ir.IR) bool {
 }
 
 // Observed checks a version's memory limits against what the newest
-// passing run among generations, newest first, measured. That run may be
-// of this version, after its report was made, or of an earlier one.
-func Observed(ctx context.Context, stored *Stored, generations []store.Generation) (policy.Report, error) {
-	measured := peaks(generations)
-	if len(measured) == 0 {
-		return policy.Report{}, nil
+// passing run of its project measured. That run may be of this version,
+// after its report was made, or of an earlier one. Only passed verdicts
+// are read, newest first, and no further than the first that measured.
+func Observed(ctx context.Context, stored *Stored, database *store.Store) (policy.Report, error) {
+	measured, err := peaks(ctx, database, stored.Project.ID)
+	if err != nil || len(measured) == 0 {
+		return policy.Report{}, err
 	}
 	project, err := composefile.Load(ctx, composeFileName, []byte(stored.Generation.ComposeYAML), nil, false)
 	if err != nil {
@@ -492,21 +522,26 @@ func Observed(ctx context.Context, stored *Stored, generations []store.Generatio
 // peaks is the peak memory per service of the newest passing run that
 // measured any; runs from before peaks were kept, or whose stats failed,
 // measured none.
-func peaks(generations []store.Generation) map[string]int64 {
-	for _, generation := range generations {
-		var verdict sandbox.Verdict
-		if generation.ValidationJSON == "" || json.Unmarshal([]byte(generation.ValidationJSON), &verdict) != nil || !verdict.Passed() {
-			continue
-		}
-		measured := map[string]int64{}
-		for _, state := range verdict.Services {
-			if state.PeakMemoryBytes > 0 {
-				measured[state.Service] = max(measured[state.Service], state.PeakMemoryBytes)
-			}
-		}
-		if len(measured) > 0 {
-			return measured
+func peaks(ctx context.Context, database *store.Store, projectID string) (map[string]int64, error) {
+	var measured map[string]int64
+	err := database.PassedVerdicts(ctx, projectID, func(encoded string) bool {
+		measured = peaksOf(encoded)
+		return len(measured) == 0
+	})
+	return measured, err
+}
+
+// peaksOf is the peak memory per service a verdict measured.
+func peaksOf(encoded string) map[string]int64 {
+	var verdict sandbox.Verdict
+	if json.Unmarshal([]byte(encoded), &verdict) != nil {
+		return nil
+	}
+	measured := map[string]int64{}
+	for _, state := range verdict.Services {
+		if state.PeakMemoryBytes > 0 {
+			measured[state.Service] = max(measured[state.Service], state.PeakMemoryBytes)
 		}
 	}
-	return nil
+	return measured
 }

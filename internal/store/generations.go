@@ -293,6 +293,108 @@ func (store *Store) Generations(ctx context.Context, projectID string) ([]Genera
 	return generations, rows.Err()
 }
 
+// HistoryPage is how many versions a page of a project's history holds.
+const HistoryPage = 20
+
+// verdictField reads one field of a version's verdict in SQL, empty for a
+// version never tested; editedField whether its compose.yaml was written
+// by hand. Both leave the documents themselves in the database.
+const (
+	verdictField = `CASE WHEN json_valid(validation_verdict_json) THEN COALESCE(json_extract(validation_verdict_json, '$.%s'), '') ELSE '' END`
+	editedField  = `CASE WHEN json_valid(options_json) THEN COALESCE(json_extract(options_json, '$.edited'), 0) ELSE 0 END`
+	passedResult = "PASS"
+)
+
+// GenerationSummary is a version as a history lists it: when and how it
+// was made and how its test went, without its plan, files, facts, options
+// or logs.
+type GenerationSummary struct {
+	ID        string
+	Number    int
+	Iteration int
+	Engine    string
+	Model     string
+	CreatedAt time.Time
+	// Edited marks a compose.yaml a person wrote by hand.
+	Edited bool
+	// Result, Reason and Detail are the test's; Result is empty for a
+	// version never tested.
+	Result string
+	Reason string
+	Detail string
+}
+
+// Tested reports whether the version ran in the sandbox.
+func (summary GenerationSummary) Tested() bool { return summary.Result != "" }
+
+// Passed reports whether its test passed.
+func (summary GenerationSummary) Passed() bool { return summary.Result == passedResult }
+
+// GenerationSummaries are one page of a project's versions, newest first:
+// at most limit of them after skipping offset, and how many the project
+// has in all.
+func (store *Store) GenerationSummaries(ctx context.Context, projectID string, limit, offset int) ([]GenerationSummary, int, error) {
+	var total int
+	if err := store.reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM generations WHERE project_id=?`, projectID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	query := fmt.Sprintf(`SELECT id, number, iteration, engine, model, created_at, `+editedField+`, `+verdictField+`, `+verdictField+`, `+verdictField+`
+		FROM generations WHERE project_id=? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, "result", "reason", "detail")
+	rows, err := store.reader().QueryContext(ctx, query, projectID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var summaries []GenerationSummary
+	for rows.Next() {
+		var summary GenerationSummary
+		var created int64
+		if err := rows.Scan(&summary.ID, &summary.Number, &summary.Iteration, &summary.Engine, &summary.Model, &created, &summary.Edited,
+			&summary.Result, &summary.Reason, &summary.Detail); err != nil {
+			return nil, 0, err
+		}
+		summary.CreatedAt = fromUnix(created)
+		summaries = append(summaries, summary)
+	}
+	return summaries, total, rows.Err()
+}
+
+// TestedGeneration is the newest version of a project that ran in the
+// sandbox, or the tested version with that id when one is named, whole;
+// found is false when there is none.
+func (store *Store) TestedGeneration(ctx context.Context, projectID, id string) (Generation, bool, error) {
+	query := fmt.Sprintf(`SELECT `+generationColumns+` FROM generations WHERE project_id=? AND (?='' OR id=?) AND `+verdictField+` != ''
+		ORDER BY created_at DESC, rowid DESC LIMIT 1`, "result")
+	generation, err := scanGeneration(store.reader().QueryRowContext(ctx, query, projectID, id, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Generation{}, false, nil
+	}
+	return generation, err == nil, err
+}
+
+// PassedVerdicts hands visit the verdict of each version of a project
+// whose test passed, newest first, as JSON, until visit returns false:
+// only verdicts are read, and no more of them than visit asks for.
+func (store *Store) PassedVerdicts(ctx context.Context, projectID string, visit func(verdict string) bool) error {
+	query := fmt.Sprintf(`SELECT validation_verdict_json FROM generations WHERE project_id=? AND `+verdictField+` = ?
+		ORDER BY created_at DESC, rowid DESC`, "result")
+	rows, err := store.reader().QueryContext(ctx, query, projectID, passedResult)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var verdict string
+		if err := rows.Scan(&verdict); err != nil {
+			return err
+		}
+		if !visit(verdict) {
+			break
+		}
+	}
+	return rows.Err()
+}
+
 func (store *Store) Images(ctx context.Context, generationID string) ([]Image, error) {
 	rows, err := store.reader().QueryContext(ctx, `SELECT service, reference, digest, registry, oci_source, verified_at, labels_json, created
 		FROM images WHERE generation_id=? ORDER BY service`, generationID)

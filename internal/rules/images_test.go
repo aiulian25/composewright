@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aiulian25/composewright/internal/fetch"
 	"github.com/aiulian25/composewright/internal/images"
 	"github.com/aiulian25/composewright/internal/ir"
 )
@@ -39,6 +40,41 @@ func TestApplyImages(t *testing.T) {
 	}
 	if db.Healthcheck.Test[1] != "pg_isready" || db.Volumes[0].ContainerPath != "/var/lib/postgresql" || len(db.Notes) != 0 {
 		t.Fatalf("db: compose healthcheck must win, data path must follow the image, no label note: %+v", db)
+	}
+}
+
+// TestSourceLabelMatchesTheRepository: the app image's source label is held
+// against the repository, whichever of its links the source was read from;
+// another repository is still reported.
+func TestSourceLabelMatchesTheRepository(t *testing.T) {
+	const root, label = "https://github.com/example/app", "https://github.com/Example/App.git"
+	image := ir.Image{Registry: "ghcr.io", Repository: "example/app", Tag: "1.0"}
+	cases := []struct {
+		name    string
+		source  string
+		matches bool
+	}{
+		{"root link", root, true},
+		{"tree link to a folder", root + "/tree/main/apps/web", true},
+		{"tree link to a ref", root + "/tree/v1.0", true},
+		{"blob link to a file", root + "/blob/main/deploy/compose.yaml", true},
+		{"another repository", "https://github.com/example/other", false},
+		{"a folder of another repository", "https://github.com/example/other/tree/main/app", false},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			plan := &ir.IR{Services: []ir.Service{{Name: "app", Role: ir.RoleApp, Image: image}}}
+			inspected := map[string]images.Metadata{ImageKey(image): {Reference: image.TaggedReference(), ConfigRead: true, Source: label}}
+			source := &fetch.Source{URL: testCase.source}
+			ApplyImages(plan, inspected, source.RepositoryURL())
+			matched := len(plan.Services[0].Notes) == 0 && len(plan.Evidence) == 1
+			if matched != testCase.matches {
+				t.Fatalf("matched %v, want %v: notes %v", matched, testCase.matches, plan.Services[0].Notes)
+			}
+			if !testCase.matches && !strings.Contains(plan.Services[0].Notes[0], "not "+source.RepositoryURL()+";") {
+				t.Fatalf("the note does not name the repository: %v", plan.Services[0].Notes)
+			}
+		})
 	}
 }
 

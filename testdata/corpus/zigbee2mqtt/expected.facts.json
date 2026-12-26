@@ -1,5 +1,14 @@
 {
   "files": [
+    ".github/workflows/ci.yml",
+    ".github/workflows/dependency-review.yaml",
+    ".github/workflows/fail-pr-to-master.yaml",
+    ".github/workflows/ghcr-cleanup.yml",
+    ".github/workflows/issue_bot.yml",
+    ".github/workflows/merge-master-to-dev.yml",
+    ".github/workflows/release-please.yml",
+    ".github/workflows/stale.yml",
+    ".github/workflows/update-dependency.yml",
     "README.md",
     "cli.js",
     "data/configuration.example.yaml",
@@ -431,7 +440,24 @@
       ]
     }
   ],
-  "images": null,
+  "images": [
+    {
+      "reference": "ghcr.io/koenkk/zigbee2mqtt:latest-dev",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/ci.yml",
+        "line": 99
+      }
+    },
+    {
+      "reference": "ghcr.io/koenkk/zigbee2mqtt",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/ci.yml",
+        "line": 134
+      }
+    }
+  ],
   "docker_runs": null,
   "notes": null,
   "suspicious": null,
@@ -447,14 +473,14 @@
   },
   "file_mentions": [
     {
-      "text": "ci.yml",
+      "text": "//github.com/Koenkk/zigbee2mqtt/actions/workflows/ci.yml",
       "location": {
         "file": "README.md",
         "line": 14
       }
     },
     {
-      "text": "ci.yml",
+      "text": "//github.com/Koenkk/zigbee2mqtt/actions/workflows/ci.yml",
       "location": {
         "file": "README.md",
         "line": 15

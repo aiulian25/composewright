@@ -20,7 +20,7 @@ LICENSE_IGNORE   := --ignore modernc.org/mathutil
 # when go.mod's toolchain line switches Go, it must be told the active one.
 TOOLCHAIN_ROOT   := $(shell go env GOROOT 2>/dev/null)
 
-.PHONY: all lint test build image container-smoke eval test-docker egress offline dev fmt vuln docs licenses clean tools
+.PHONY: all lint test build image container-smoke eval bench test-docker egress offline dev fmt vuln docs licenses clean tools
 
 all: lint test build
 
@@ -49,6 +49,14 @@ container-smoke: image
 # (EVAL_MODEL, EVAL_BASE_URL, EVAL_API_KEY_ENV); EVAL_ONLY=slug,slug narrows.
 eval:
 	go test -tags eval -count=1 -run TestCorpus -v -timeout 60m ./internal/eval
+
+# Times the scenarios the speed work is judged by, offline: imports and
+# unchanged regenerations of small and large repositories, stacks of 1, 4
+# and 8 images against a registry that answers slowly, pages with Docker
+# quick, slow and unavailable, and growing project and version counts.
+# Prints the median and 95th percentile of each.
+bench:
+	go test -tags baseline -count=1 -run TestBaseline -v -timeout 20m ./internal/pipeline ./internal/web
 
 # Regenerates THIRD_PARTY_LICENSES.md from the modules linked into the binary.
 licenses: $(TOOLS)/go-licenses

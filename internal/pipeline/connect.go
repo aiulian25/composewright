@@ -47,7 +47,7 @@ type Connection struct {
 // validate. The CLI and the web UI share it so both reach exactly the same
 // hosts.
 func Connect(ctx context.Context, setup Setup) (Connection, error) {
-	dependencies := Dependencies{Config: setup.Config, Workspace: setup.Workspace, Version: setup.Version}
+	dependencies := Dependencies{Config: setup.Config, Workspace: setup.Workspace, Version: setup.Version, Intake: intakeCache(setup.Paths)}
 	policy, err := netguard.PolicyFromConfig(setup.Config, setup.ExtraRegistries, setup.Version)
 	if err != nil {
 		return Connection{}, err

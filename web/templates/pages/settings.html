@@ -37,6 +37,7 @@
   <h1 class="page-title">{{.Title}}</h1>
   {{if eq .Page "backup"}}<span class="lead">Your Settings and every project, backed up on a schedule or when you ask, encrypted with your backup passphrase.</span>{{else if eq .Page "audit"}}<span class="lead">Everything done here and from the CLI, newest first. Each entry carries the hash of the one before, so an edited or removed entry shows.</span>{{else if eq .Page "maintenance"}}<span class="lead">The master key, updates and the Docker checks. Nothing here runs unless you ask; key changes and update checks are written to the audit log.</span>{{else if eq .Page "advanced"}}<span class="lead">Saved to <span class="mono">{{.ConfigFile}}</span>; these belong to this install, so a backup leaves them out.</span>{{else}}<span class="lead">Saved to <span class="mono">{{.ConfigFile}}</span>; each save is checked as a whole and written to the audit log.</span>{{end}}
   {{if eq .Page "profile"}}<div class="row">
+    <a class="button button-small" href="/settings/convention">{{template "icon-scan"}}Follow my existing setup</a>
     <a class="button button-small" href="/settings/profile/export">{{template "icon-download"}}Download profile.yaml</a>
     <form class="row" method="post" action="/settings/profile/import" enctype="multipart/form-data">
       <input type="hidden" name="csrf" value="{{$csrf}}">
@@ -448,6 +449,22 @@
   {{end}}
   <div class="card-foot"><button class="button button-primary push-right" type="submit">{{template "icon-play"}}Run checks</button></div>
 </form>
+<section class="card" id="speed" aria-labelledby="speed-title">
+  <div class="card-head"><h2 id="speed-title">{{template "icon-activity"}}Speed</h2><span class="note">how long runs and their stages take, over the newest runs</span></div>
+  {{if .Speed}}
+  <div class="table-scroll">
+    <table class="table table-compact">
+      <thead><tr><th scope="col">Run</th><th scope="col">Stage</th><th scope="col">Runs</th><th scope="col">Median</th><th scope="col">95th percentile</th><th scope="col">Longest</th></tr></thead>
+      <tbody>
+        {{range .Speed}}<tr><th scope="row">{{.Kind}}</th><td>{{.Stage}}</td><td class="mono">{{.Runs}}</td><td class="mono">{{.P50MS}} ms</td><td class="mono">{{.P95MS}} ms</td><td class="mono">{{.MaxMS}} ms</td></tr>{{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="card-body muted small">No runs measured yet.</p>
+  {{end}}
+  <p class="card-body muted small">Each run keeps its stage times and how many requests, cache hits and model tokens it took. No file content, variable or secret is kept. The same table: <span class="mono">composewright stats</span>.</p>
+</section>
 {{end}}
 {{end}}
 

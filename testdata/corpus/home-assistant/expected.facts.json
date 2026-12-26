@@ -1,6 +1,19 @@
 {
   "files": [
     ".core_files.yaml",
+    ".github/workflows/builder.yml",
+    ".github/workflows/check-requirements-deterministic.yml",
+    ".github/workflows/check-requirements.lock.yml",
+    ".github/workflows/ci.yaml",
+    ".github/workflows/codeql.yml",
+    ".github/workflows/detect-duplicate-issues.yml",
+    ".github/workflows/detect-non-english-issues.yml",
+    ".github/workflows/e2e-tests.yml",
+    ".github/workflows/lock.yml",
+    ".github/workflows/restrict-task-creation.yml",
+    ".github/workflows/stale.yml",
+    ".github/workflows/translations.yml",
+    ".github/workflows/wheels.yml",
     ".hadolint.yaml",
     ".pre-commit-config.yaml",
     "Dockerfile",
@@ -1332,7 +1345,64 @@
       ]
     }
   ],
-  "images": null,
+  "images": [
+    {
+      "reference": "ghcr.io/home-assistant/hassfest",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/builder.yml",
+        "line": 525
+      }
+    },
+    {
+      "reference": "ghcr.io/github/gh-aw-firewall/agent:0.28.12",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/check-requirements.lock.yml",
+        "line": 2
+      }
+    },
+    {
+      "reference": "ghcr.io/github/gh-aw-firewall/api-proxy:0.28.12",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/check-requirements.lock.yml",
+        "line": 2
+      }
+    },
+    {
+      "reference": "ghcr.io/github/gh-aw-firewall/squid:0.28.12",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/check-requirements.lock.yml",
+        "line": 2
+      }
+    },
+    {
+      "reference": "ghcr.io/github/gh-aw-mcpg:v0.4.15",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/check-requirements.lock.yml",
+        "line": 2
+      }
+    },
+    {
+      "reference": "ghcr.io/github/gh-aw-node",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/check-requirements.lock.yml",
+        "line": 2
+      }
+    },
+    {
+      "reference": "ghcr.io/github/github-mcp-server:v1.11.0",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/check-requirements.lock.yml",
+        "line": 2
+      }
+    }
+  ],
   "docker_runs": null,
   "notes": null,
   "suspicious": null,

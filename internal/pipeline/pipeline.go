@@ -4,6 +4,7 @@
 package pipeline
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,9 +22,11 @@ import (
 	"github.com/aiulian25/composewright/internal/extract"
 	"github.com/aiulian25/composewright/internal/fetch"
 	"github.com/aiulian25/composewright/internal/images"
+	"github.com/aiulian25/composewright/internal/intake"
 	"github.com/aiulian25/composewright/internal/ir"
 	"github.com/aiulian25/composewright/internal/llm"
 	"github.com/aiulian25/composewright/internal/netguard"
+	"github.com/aiulian25/composewright/internal/parallel"
 	"github.com/aiulian25/composewright/internal/policy"
 	"github.com/aiulian25/composewright/internal/render"
 	"github.com/aiulian25/composewright/internal/rules"
@@ -88,15 +91,25 @@ type Options struct {
 	// its path in the repository; empty, the rules choose. The generation
 	// stores the one the plan was built from.
 	ComposeFile string `json:"compose_file,omitempty"`
+	// AppService is the service a person named as the main one; empty, the
+	// rules choose. A regeneration keeps it.
+	AppService string `json:"app_service,omitempty"`
 	// Ports are the host ports a person chose, keyed by service and
 	// container port as app:8080.
 	Ports map[string]int `json:"ports,omitempty"`
+	// Mounts are where a person chose to keep single mounts, keyed by
+	// service and container path as app:/config.
+	Mounts map[string]MountChoice `json:"mounts,omitempty"`
 	// ImageTags are the image tags a person chose with Use tag, by service:
 	// every regeneration keeps them until another is chosen.
 	ImageTags map[string]string `json:"image_tags,omitempty"`
 	// Regenerating generates an existing project again from its own
 	// source: a source read elsewhere is refused, never moved to.
 	Regenerating bool `json:"-"`
+	// AskDeployment stops the generation with a DeploymentChoice when the
+	// repository ships several deployments and none stands out, instead of
+	// starting from the best-ranked one.
+	AskDeployment bool `json:"-"`
 }
 
 // Files are the rendered artefacts. Env contains secrets in plain text.
@@ -141,6 +154,12 @@ type Dependencies struct {
 	// Tokens are the code hosts' tokens, by host name.
 	Tokens  map[string]string
 	Version string
+	// Intake keeps fetched commits and the facts read from files between
+	// runs; nil reads everything every time.
+	Intake *intake.Cache
+	// Lanes shares the network, the model and the sandbox with the other
+	// runs of a server; nil limits nothing.
+	Lanes *Lanes
 }
 
 func (options Options) Check() error {
@@ -184,13 +203,32 @@ func grantRequested(options *Options, input *policy.Input) {
 // Generate runs the pipeline up to options.StopAfter. Facts and the plan need
 // no local state; rendering and storing need an initialised workspace.
 func Generate(ctx context.Context, dependencies Dependencies, options Options) (*Result, error) {
+	timed, dependencies := measured(dependencies)
+	result, err := generate(ctx, dependencies, options)
+	project, engine := "", options.Engine
+	if result != nil && result.Plan != nil {
+		project, engine = result.Plan.App.Name, cmp.Or(result.Engine, engine)
+	}
+	timed.record(ctx, dependencies, RunGenerate, engine, project, err)
+	return result, err
+}
+
+func generate(ctx context.Context, dependencies Dependencies, options Options) (*Result, error) {
 	if err := options.Check(); err != nil {
+		return nil, err
+	}
+	if err := normalizeSource(&options); err != nil {
 		return nil, err
 	}
 	if err := absolutePaths(&options); err != nil {
 		return nil, err
 	}
 	observer := dependencies.Observer
+	leaveNetwork, err := enterIntake(ctx, dependencies, options)
+	if err != nil {
+		return nil, observer.failed(StepFetch, err)
+	}
+	defer leaveNetwork()
 	observer.step(StepFetch, StateRunning, "")
 	intakeTimeout := dependencies.Config.Network.IntakeTimeout
 	if intakeTimeout <= 0 {
@@ -198,7 +236,8 @@ func Generate(ctx context.Context, dependencies Dependencies, options Options) (
 	}
 	intakeCtx, cancelIntake := context.WithTimeout(ctx, intakeTimeout)
 	defer cancelIntake()
-	source, err := openSource(intakeCtx, dependencies, options)
+	source, err := openKept(intakeCtx, dependencies, options)
+	leaveNetwork()
 	if err != nil && intakeCtx.Err() != nil {
 		err = fmt.Errorf("repository intake exceeded its time budget or was cancelled: %w", intakeCtx.Err())
 	}
@@ -206,12 +245,15 @@ func Generate(ctx context.Context, dependencies Dependencies, options Options) (
 		return nil, observer.failed(StepFetch, err)
 	}
 	defer source.Close()
+	if err := scopeToApp(source, options.SourceRoot); err != nil {
+		return nil, observer.failed(StepFetch, err)
+	}
 	if options.Owner != "" {
 		source.Owner = options.Owner
 	}
 	observer.step(StepFetch, StateDone, source.Note)
 	observer.step(StepExtract, StateRunning, "")
-	facts, err := extract.ExtractSource(intakeCtx, source)
+	facts, err := extract.ExtractSourceWith(intakeCtx, source, factsMemo(dependencies))
 	if intakeCtx.Err() != nil {
 		err = fmt.Errorf("repository analysis exceeded its time budget or was cancelled: %w", intakeCtx.Err())
 	}
@@ -242,6 +284,11 @@ func Generate(ctx context.Context, dependencies Dependencies, options Options) (
 	}
 	result.Notices = append(result.Notices, facts.Problems...)
 	input, err := plan(ctx, dependencies, &options, result)
+	var choice *DeploymentChoice
+	if errors.As(err, &choice) {
+		observer.step(StepPlan, StateSkipped, deploymentChoiceNote)
+		return nil, err
+	}
 	if err != nil {
 		return nil, observer.failed(StepPlan, err)
 	}
@@ -395,15 +442,23 @@ func plan(ctx context.Context, dependencies Dependencies, options *Options, resu
 	if dependencies.Inspector == nil {
 		imagesState, imagesNote = StateSkipped, "offline: images are not verified or pinned"
 	}
+	leaveNetwork, err := enterImages(ctx, dependencies)
+	if err != nil {
+		return policy.Input{}, observer.failed(StepImages, err)
+	}
 	observer.step(StepImages, imagesState, imagesNote)
 	result.Inspected, result.Checks = verifyImages(ctx, dependencies.Inspector, result.Plan, input, nil)
-	rules.ApplyImages(result.Plan, result.Inspected, result.Source.URL)
+	leaveNetwork()
+	rules.ApplyImages(result.Plan, result.Inspected, result.Source.RepositoryURL())
 	if dependencies.Inspector != nil {
 		observer.step(StepImages, StateDone, "")
 	}
 	fill(ctx, dependencies, *options, result)
 	for _, key := range setHostPorts(result.Plan, options.Ports, chosenPort) {
 		result.Notices = append(result.Notices, fmt.Sprintf(unmatchedPortNote, key))
+	}
+	for _, key := range setMounts(result.Plan, options.Mounts) {
+		result.Notices = append(result.Notices, fmt.Sprintf(unmatchedMountNote, key))
 	}
 	observer.step(StepPolicy, StateRunning, "")
 	input.Plan, input.Images = result.Plan, result.Checks
@@ -429,10 +484,31 @@ func approveAndValidate(ctx context.Context, dependencies Dependencies, options 
 // offlineFetchProblem and unsupportedURLProblem say why a repository URL
 // is not read.
 const (
+	unreadableLinkProblem = "this link cannot be read as a repository: %w"
 	offlineFetchProblem   = "fetching from %s needs network access through netguard"
 	unsupportedURLProblem = "%s: only https://<host>/<owner>/<repository> URLs of a GitHub, GitLab or Gitea host in scm.allow_hosts (%s), " +
 		"local directories and .zip or .tar.gz archives are supported"
 )
+
+// enterIntake takes a network slot for a source a code host serves; files
+// already on this machine wait for nothing.
+func enterIntake(ctx context.Context, dependencies Dependencies, options Options) (leave func(), err error) {
+	_, isTree, _ := fetch.ParseGitHubLocation(options.Source)
+	_, isRemote := fetch.ParseRepository(options.Source)
+	if dependencies.Guard == nil || !isTree && !isRemote {
+		return func() {}, nil
+	}
+	return dependencies.enter(ctx, ClassNetwork, StepFetch)
+}
+
+// enterImages takes a network slot for asking registries about images; an
+// offline run asks none.
+func enterImages(ctx context.Context, dependencies Dependencies) (leave func(), err error) {
+	if dependencies.Inspector == nil {
+		return func() {}, nil
+	}
+	return dependencies.enter(ctx, ClassNetwork, StepImages)
+}
 
 // openSource fetches a repository from its code host as a tarball, or uses
 // a local directory as it is, or unpacks a local .zip or .tar.gz.
@@ -449,14 +525,14 @@ func openSource(ctx context.Context, dependencies Dependencies, options Options)
 		if options.Regenerating {
 			pinned = &options.SourceRoot
 		}
-		return fetch.GitHubSubproject(ctx, dependencies.Guard, dependencies.Tokens[fetch.GitHubHost], tree, options.Ref, pinned)
+		return fetch.GitHubSubproject(ctx, dependencies.Guard, dependencies.Tokens[fetch.GitHubHost], tree, options.Ref, pinned, retrievalOf(dependencies, options))
 	}
 	location, isRemote := fetch.ParseRepository(options.Source)
 	if isRemote && dependencies.Guard == nil {
 		return nil, fmt.Errorf(offlineFetchProblem, location.Host)
 	}
 	if isRemote {
-		return fetch.Remote(ctx, dependencies.Guard, dependencies.Tokens[location.Host], location, options.Ref)
+		return fetch.Remote(ctx, dependencies.Guard, dependencies.Tokens[location.Host], location, options.Ref, retrievalOf(dependencies, options))
 	}
 	if remoteURL(options.Source) {
 		return nil, fmt.Errorf(unsupportedURLProblem, options.Source, strings.Join(dependencies.Config.SCM.AllowHosts, ", "))
@@ -466,6 +542,23 @@ func openSource(ctx context.Context, dependencies Dependencies, options Options)
 		source.Repository = ""
 	}
 	return source, err
+}
+
+// normalizeSource reads a pasted repository link as fetch.Normalize does:
+// the many spellings of one repository become one source, and a tag,
+// commit or branch the link names becomes the ref unless one was given. A
+// link that is no repository is refused with what to give instead; the
+// link itself is not repeated, as it may carry a password.
+func normalizeSource(options *Options) error {
+	link, recognised, err := fetch.Normalize(options.Source)
+	if err != nil {
+		return fmt.Errorf(unreadableLinkProblem, err)
+	}
+	if !recognised {
+		return nil
+	}
+	options.Source, options.Ref = link.Source, cmp.Or(options.Ref, link.Ref)
+	return nil
 }
 
 func remoteURL(source string) bool {
@@ -508,33 +601,54 @@ func verifyImages(ctx context.Context, inspector *images.Inspector, plan *ir.IR,
 	if inspector == nil {
 		return inspected, checks
 	}
+	// Each image is asked about once, however many services run it, a few
+	// at a time; the answers are taken in the plan's order.
+	var asked []imageQuestion
 	for _, service := range plan.Services {
 		image := service.Image
 		key := rules.ImageKey(image)
-		_, done := checks[key]
+		repeated := slices.ContainsFunc(asked, func(question imageQuestion) bool { return question.key == key })
 		allowed := image.Registry != "" && policy.RegistryAllowed(image.Reference(), input.AllowRegistries, input.ExtraRegistries, input.RepositoryOwner)
-		if done || !allowed {
+		if repeated || !allowed {
 			continue
 		}
+		_, fresh := retagged[service.Name]
+		asked = append(asked, imageQuestion{key: key, image: image, fresh: fresh})
+	}
+	parallel.Each(ctx, len(asked), parallel.Requests, func(index int) {
+		question := &asked[index]
 		inspect := inspector.Inspect
-		if _, found := retagged[service.Name]; found {
+		if question.fresh {
 			inspect = inspector.Fresh
 		}
-		metadata, err := inspect(ctx, image)
+		question.metadata, question.err = inspect(ctx, question.image)
+	})
+	for _, question := range asked {
+		metadata, err := question.metadata, question.err
 		switch {
 		case errors.Is(err, images.ErrNotFound):
-			checks[key] = policy.ImageCheck{Found: false}
+			checks[question.key] = policy.ImageCheck{Found: false}
 		case err != nil && metadata.Digest != "":
-			inspected[key] = metadata
-			checks[key] = policy.ImageCheck{Found: true, Message: "digest pinned, but the image config could not be read: " + err.Error(), Platforms: metadata.Platforms}
+			inspected[question.key] = metadata
+			checks[question.key] = policy.ImageCheck{Found: true, Message: "digest pinned, but the image config could not be read: " + err.Error(), Platforms: metadata.Platforms}
 		case err != nil:
-			checks[key] = policy.ImageCheck{Found: true, Message: err.Error()}
+			checks[question.key] = policy.ImageCheck{Found: true, Message: err.Error()}
 		default:
-			inspected[key] = metadata
-			checks[key] = policy.ImageCheck{Found: true, Platforms: metadata.Platforms}
+			inspected[question.key] = metadata
+			checks[question.key] = policy.ImageCheck{Found: true, Platforms: metadata.Platforms}
 		}
 	}
 	return inspected, checks
+}
+
+// imageQuestion is one image to ask a registry about, past the cache when
+// its tag is new, and what the registry said.
+type imageQuestion struct {
+	key      string
+	image    ir.Image
+	fresh    bool
+	metadata images.Metadata
+	err      error
 }
 
 func policyInput(ctx context.Context, dependencies Dependencies, plan *ir.IR, source *fetch.Source, options Options) policy.Input {

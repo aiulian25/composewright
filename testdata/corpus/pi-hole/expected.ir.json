@@ -119,6 +119,9 @@
           "name": "etc-pihole",
           "container_path": "/etc/pihole",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "README.md#L40:68",
@@ -277,6 +280,11 @@
       "claim": "compose file README.md#L40 chosen among 1 upstream compose files and 1 compose examples in the docs",
       "file": "README.md#L40",
       "line": 0
+    },
+    {
+      "claim": "service pihole is the app: its image is named as the repository; the documentation names its image; upstream publishes its port",
+      "file": "README.md#L40",
+      "line": 43
     },
     {
       "claim": "app image docker.io/pihole/pihole",

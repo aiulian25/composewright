@@ -1,5 +1,11 @@
 {
   "files": [
+    ".github/workflows/coverage-on-pr.yml",
+    ".github/workflows/download-link-on-pr.yml",
+    ".github/workflows/pipeline.yml",
+    ".github/workflows/push-translations.yml",
+    ".github/workflows/stale.yml",
+    ".github/workflows/update-translations.yml",
     ".golangci.yml",
     ".octocov.yml",
     "Dockerfile",
@@ -862,49 +868,56 @@
   },
   "file_mentions": [
     {
-      "text": "pipeline.yml",
+      "text": "//img.shields.io/github/actions/workflow/status/navidrome/navidrome/pipeline.yml",
       "location": {
         "file": "README.md",
         "line": 6
       }
     },
     {
-      "text": "metadata_agent.yaml",
+      "text": ".yaml/.yml",
+      "location": {
+        "file": "README.md",
+        "line": 62
+      }
+    },
+    {
+      "text": "plugins/capabilities/metadata_agent.yaml",
       "location": {
         "file": "plugins/README.md",
         "line": 1260
       }
     },
     {
-      "text": "metadata_agent.yaml",
+      "text": "plugins/capabilities/metadata_agent.yaml",
       "location": {
         "file": "plugins/capabilities/README.md",
         "line": 39
       }
     },
     {
-      "text": "scrobbler.yaml",
+      "text": "plugins/capabilities/scrobbler.yaml",
       "location": {
         "file": "plugins/capabilities/README.md",
         "line": 43
       }
     },
     {
-      "text": "lifecycle.yaml",
+      "text": "plugins/capabilities/lifecycle.yaml",
       "location": {
         "file": "plugins/capabilities/README.md",
         "line": 47
       }
     },
     {
-      "text": "scheduler_callback.yaml",
+      "text": "plugins/capabilities/scheduler_callback.yaml",
       "location": {
         "file": "plugins/capabilities/README.md",
         "line": 51
       }
     },
     {
-      "text": "websocket_callback.yaml",
+      "text": "plugins/capabilities/websocket_callback.yaml",
       "location": {
         "file": "plugins/capabilities/README.md",
         "line": 55
@@ -946,7 +959,7 @@
       }
     },
     {
-      "text": "metadata_agent.yaml",
+      "text": "../capabilities/metadata_agent.yaml",
       "location": {
         "file": "plugins/examples/README.md",
         "line": 111
@@ -988,7 +1001,7 @@
       }
     },
     {
-      "text": "metadata_agent.yaml",
+      "text": "plugins/schemas/metadata_agent.yaml",
       "location": {
         "file": "plugins/examples/wikimedia/README.md",
         "line": 11

@@ -290,12 +290,16 @@ func appendOnce(content []*yaml.Node, name string, value *yaml.Node) []*yaml.Nod
 func (options Options) mounts(plan *ir.IR, service *ir.Service, volumes *yaml.Node) *yaml.Node {
 	var items []*yaml.Node
 	for _, volume := range service.Volumes {
-		if options.Storage == config.StorageBind {
-			items = append(items, quoted(BindSource(options.Profile.Storage, plan.App.Name, volume.Name)+":"+volume.ContainerPath))
+		source, mounted := options.mountSource(plan, service, volume)
+		if !mounted {
 			continue
 		}
-		items = append(items, quoted(volume.Name+":"+volume.ContainerPath))
-		if !hasKey(volumes, volume.Name) {
+		mount := source + ":" + volume.ContainerPath
+		if volume.ReadOnly {
+			mount += readOnlyMount
+		}
+		items = append(items, quoted(mount))
+		if options.MountStorage(volume) == ir.MountNamed && !hasKey(volumes, volume.Name) {
 			volumes.Content = append(volumes.Content, key(volume.Name), emptyMapping())
 		}
 	}
@@ -310,6 +314,11 @@ func (options Options) mounts(plan *ir.IR, service *ir.Service, volumes *yaml.No
 		}
 		switch need.Capability {
 		case ir.NeedBindMount:
+			// A mount of that host path is rendered with its volume, at
+			// the path and in the mode chosen for it.
+			if slices.ContainsFunc(service.Volumes, func(volume ir.Volume) bool { return volume.Storage == ir.MountHostPath && volume.Source == need.Detail }) {
+				continue
+			}
 			source, target := splitMount(need.Detail)
 			items = append(items, quoted(source+":"+target))
 		case ir.NeedDockerSocket:
@@ -322,6 +331,35 @@ func (options Options) mounts(plan *ir.IR, service *ir.Service, volumes *yaml.No
 		return nil
 	}
 	return sequence(items...)
+}
+
+// MountStorage is where a volume's data lives: what was chosen for it,
+// else what the project's storage style gives every volume.
+func (options Options) MountStorage(volume ir.Volume) string {
+	switch {
+	case volume.Storage != "":
+		return volume.Storage
+	case options.Storage == config.StorageBind:
+		return ir.MountFolder
+	}
+	return ir.MountNamed
+}
+
+// mountSource is the left side of a volume's mount: its name, its folder
+// under the profile's layout, or the host path chosen for it. A host path
+// is mounted only once the request for exactly that path is granted, as
+// any other host access.
+func (options Options) mountSource(plan *ir.IR, service *ir.Service, volume ir.Volume) (string, bool) {
+	switch options.MountStorage(volume) {
+	case ir.MountFolder:
+		return BindSource(options.Profile.Storage, plan.App.Name, volume.Name), true
+	case ir.MountHostPath:
+		granted := slices.ContainsFunc(plan.Needs, func(need ir.Need) bool {
+			return need.Capability == ir.NeedBindMount && need.Service == service.Name && need.Detail == volume.Source && options.grants(need)
+		})
+		return volume.Source, granted
+	}
+	return volume.Name, true
 }
 
 // BindSource expands the profile's layout template for one volume.

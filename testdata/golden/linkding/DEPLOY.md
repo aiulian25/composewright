@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:9090
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep linkding`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep linkding`); `docker compose down -v` deletes them: data.
 
 ## Optional settings
 

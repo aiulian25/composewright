@@ -75,7 +75,7 @@ func chooseCompose(catalogue *Catalogue, facts *extract.Facts, identity []string
 		if !candidate(catalogue, &required, identity) {
 			continue
 		}
-		score := composeScore(&required, facts, identity)
+		score, _ := composeRank(&required, facts, identity)
 		if best == nil || ranksAbove(file, score, best, bestScore) {
 			best, bestScore = file, score
 		}
@@ -93,29 +93,6 @@ func ranksAbove(file *extract.ComposeFile, score int, best *extract.ComposeFile,
 		return score > bestScore
 	}
 	return len(file.Path) < len(best.Path)
-}
-
-func composeScore(file *extract.ComposeFile, facts *extract.Facts, identity []string) int {
-	base := path.Base(file.Path)
-	score := -scoreDepth * strings.Count(file.Path, "/")
-	score -= len(file.Services)
-	if slices.Contains(preferredNames, base) {
-		score += scorePreferred
-	}
-	if slices.ContainsFunc(facts.FileMentions, func(note extract.Note) bool { return note.Text == base }) {
-		score += scoreMentioned
-	}
-	if addonVariant.MatchString(base) {
-		score -= scoreAddon
-	}
-	for _, service := range file.Services {
-		image, err := ir.ParseImage(service.Image)
-		if err == nil && containsAny(strings.ToLower(image.Repository), identity) {
-			score += scoreIdentity
-			break
-		}
-	}
-	return score
 }
 
 // candidate is false for the files no deployment starts from: test,
@@ -227,7 +204,9 @@ func (builder *builder) fromCompose(chosen *extract.ComposeFile, enabled []strin
 	}
 	builder.evidence(claim, chosen.Opening())
 	required := chosen.Started(nil)
-	app := builder.appService(&required)
+	app, reasons, rival := builder.appService(&required)
+	appAt := required.Services[slices.IndexFunc(required.Services, func(service extract.ComposeService) bool { return service.Name == app })].Location
+	builder.evidence(fmt.Sprintf(appClaim, app, strings.Join(reasons, reasonJoiner)), appAt)
 	file := chosen.Started(enabled)
 	for _, service := range file.Services {
 		for _, volume := range service.Volumes {
@@ -242,6 +221,9 @@ func (builder *builder) fromCompose(chosen *extract.ComposeFile, enabled []strin
 				continue
 			}
 			built := builder.composeService(&file, service, service.Name == app)
+			if service.Name == app && rival != "" {
+				builder.note(&built, appRivalNote, rival)
+			}
 			if service.Optional() {
 				builder.note(&built, optionalNote, ir.ProfileList(service.Profiles))
 			}
@@ -275,30 +257,6 @@ func DropOffDependencies(plan *ir.IR) {
 			return true
 		})
 	}
-}
-
-// appService picks the service people use: the one running the project's
-// own image, else the one built from the repository, else the first service
-// that is not a known database, cache or proxy, else the first proxy.
-func (builder *builder) appService(file *extract.ComposeFile) string {
-	var built, firstOther, firstProxy string
-	for _, service := range file.Services {
-		image, err := ir.ParseImage(service.Image)
-		if err == nil && builder.matchesIdentity(image) {
-			return service.Name
-		}
-		if service.Build && built == "" {
-			built = service.Name
-		}
-		family, sidecar := builder.catalogue.family(image)
-		if err == nil && !sidecar && firstOther == "" {
-			firstOther = service.Name
-		}
-		if err == nil && sidecar && family.Role == ir.RoleProxy && firstProxy == "" {
-			firstProxy = service.Name
-		}
-	}
-	return firstNonEmpty(built, firstOther, firstProxy, file.Services[0].Name)
 }
 
 func (builder *builder) composeService(file *extract.ComposeFile, service extract.ComposeService, isApp bool) ir.Service {
@@ -355,13 +313,16 @@ func (builder *builder) publishedImage(service extract.ComposeService) ir.Image 
 
 // documentedImageOf is the project's own image that CI workflows, then the
 // documentation, name and accept takes, preferring a stable tag over one
-// that follows development builds.
+// that follows development builds. A workflow pushes tools, caches and
+// test builds beside the app, so only an image it names exactly as the
+// repository counts; a page written for people may name it more loosely.
 func (builder *builder) documentedImageOf(accept func(ir.Image) bool) (ir.Image, bool) {
 	var documented []ir.Image
 	for _, kind := range []string{extract.KindWorkflow, extract.KindReadme} {
 		for _, mention := range builder.facts.Images {
 			image, err := ir.ParseImage(mention.Reference)
-			if err != nil || mention.Kind != kind || !builder.matchesIdentity(image) || !accept(image) {
+			own := builder.matchesIdentity(image) && (kind != extract.KindWorkflow || builder.namedAsRepository(image))
+			if err != nil || mention.Kind != kind || !own || !accept(image) {
 				continue
 			}
 			if image.Tag == "" {
@@ -430,7 +391,7 @@ func (builder *builder) composeVolumes(result *ir.Service, service extract.Compo
 		case volume.Type == volumeBind:
 			builder.bindNote(result, volume)
 		}
-		mountVolume(result, ir.Volume{Name: builder.composeVolumeName(result, volume), ContainerPath: volume.Target, Provenance: at})
+		mountVolume(result, ir.Volume{Name: builder.composeVolumeName(result, volume), ContainerPath: volume.Target, ReadOnly: volume.ReadOnly, Provenance: at})
 	}
 }
 

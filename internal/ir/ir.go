@@ -68,11 +68,26 @@ type Port struct {
 	Provenance  Provenance `json:"provenance"`
 }
 
+// Volume is one mount of persistent data. Storage says where it lives:
+// empty follows the project's storage style, MountNamed is a named Docker
+// volume, MountFolder a folder under the profile's layout, and
+// MountHostPath a folder or file that already exists on the Docker host,
+// named by Source, which needs a granted bind_mount request for exactly
+// that path. ReadOnly mounts it read-only.
 type Volume struct {
 	Name          string     `json:"name"`
 	ContainerPath string     `json:"container_path"`
 	Description   string     `json:"description"`
+	Storage       string     `json:"storage"`
+	Source        string     `json:"source"`
+	ReadOnly      bool       `json:"read_only"`
 	Provenance    Provenance `json:"provenance"`
+}
+
+// HostPathNeed is the request a mount of an existing host path makes: the
+// same one upstream's own host mounts make, granted for that exact path.
+func (volume Volume) HostPathNeed(service string) Need {
+	return Need{Capability: NeedBindMount, Service: service, Detail: volume.Source}
 }
 
 type Dependency struct {

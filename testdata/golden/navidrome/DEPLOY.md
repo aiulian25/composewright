@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:4533
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep navidrome`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep navidrome`); `docker compose down -v` deletes them: navidrome_data.
 
 ## Secrets
 

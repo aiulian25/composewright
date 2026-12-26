@@ -64,6 +64,9 @@ const (
 	fieldCustom     = "custom"
 	fieldOverwrite  = "overwrite"
 	changeParameter = "change"
+	// A sandbox pass is named as one, so it is not read as a deployment.
+	sandboxPassed   = "Sandbox test passed"
+	sandboxPassedOn = "Sandbox test passed on attempt %d, %s"
 )
 
 type filesView struct {
@@ -95,6 +98,8 @@ type filesView struct {
 	Replace        bool
 	Saved          string
 	TestNotStarted bool
+	// Outcome is what saving to Target and starting the stack gives.
+	Outcome outcomeView
 	// SecretFiles are the secrets passed as files a folder save writes;
 	// Saving counts every file a save writes, bundled config files too.
 	SecretFiles []string
@@ -106,6 +111,8 @@ type filesView struct {
 	DeployLines  []badgedLine
 	ComposeText  string
 	Versions     []versionRow
+	// History pages through the versions, a page at a time.
+	History pager
 	// The side-by-side editor: the .env as shown, each compose.yaml line's
 	// provenance badge, the number the next version gets, and whether the
 	// latest version is an edit not tested yet.
@@ -149,6 +156,10 @@ type filesState struct {
 	choosing       bool
 	replace        bool
 	saved          string
+	// askHost asks the Docker host about networks and a running stack.
+	askHost bool
+	// history is the page of the version history shown, from 1.
+	history int
 }
 
 // filesPage shows the Result page; the folder chooser's choice arrives in
@@ -160,9 +171,17 @@ func (server *Server) filesPage(writer http.ResponseWriter, request *http.Reques
 	}
 	query := request.URL.Query()
 	state := filesState{tab: query.Get(fieldFile), choosing: query.Has(changeParameter), folder: strings.TrimSpace(query.Get(fieldFolder)),
-		location: query.Get(fieldLocation), custom: strings.TrimSpace(query.Get(fieldCustom))}
+		location: query.Get(fieldLocation), custom: strings.TrimSpace(query.Get(fieldCustom)), askHost: query.Has(hostCheckParameter), history: historyPage(request)}
+	// A project goes where it was saved before unless the address names
+	// another place: a destination changes only when a person changes it.
+	if remembered, found := pipeline.SavedDestination(request.Context(), server.workspace().Store, stored.Project); found && state.location == "" && state.folder == "" {
+		state.location, state.custom, state.folder = remembered.Location, remembered.Custom, remembered.Folder
+	}
 	if state.folder == "" {
 		state.folder = stored.Project.Name
+	}
+	if state.location == "" {
+		state.location = server.defaultLocation()
 	}
 	if _, err := server.target(state.folder, state.location, state.custom); err != nil {
 		state.problem, state.status, state.choosing = capitalised(err.Error())+".", http.StatusBadRequest, true
@@ -203,7 +222,7 @@ func (server *Server) filesView(ctx context.Context, stored *pipeline.Stored, st
 		view.Folder = project.Name
 	}
 	if view.Location == "" {
-		view.Location = locationData
+		view.Location = server.defaultLocation()
 	}
 	view.Tone, view.Headline, view.Summary = filesBanner(stored)
 	env, err := fileText(stored, fileEnv, state.revealed)
@@ -218,6 +237,9 @@ func (server *Server) filesView(ctx context.Context, stored *pipeline.Stored, st
 		view.Target = target
 		view.TargetPath, view.Arcane = shownTarget(target, view.Folder)
 		view.DeployCommand = export.DeployCommand(view.TargetPath)
+		if view.Outcome, err = server.outcome(ctx, stored, target, state.askHost); err != nil {
+			return view, err
+		}
 	}
 	view.SecretFiles = slices.Sorted(maps.Keys(stored.Plan.SecretFiles(nil)))
 	view.Saving = folderFiles + len(view.SecretFiles) + len(stored.Generation.Files)
@@ -225,11 +247,12 @@ func (server *Server) filesView(ctx context.Context, stored *pipeline.Stored, st
 	if view.Arcane {
 		view.Saving = arcaneFiles + len(stored.Generation.Files)
 	}
-	generations, err := server.workspace().Store.Generations(ctx, project.ID)
+	summaries, total, err := server.workspace().Store.GenerationSummaries(ctx, project.ID, store.HistoryPage, historyOffset(state.history))
 	if err != nil {
 		return view, err
 	}
-	view.Versions = versionRows(generations, stored.Generation.ID)
+	view.Versions = versionRows(summaries, stored.Generation.ID)
+	view.History = historyPager(projectURL(project.Name, pageFiles), state.history, total)
 	view.EnvText, view.NextVersion = env, stored.Generation.Number+1
 	_, tested := pipeline.StoredVerdict(stored.Generation)
 	view.EditedUntested = stored.Options.Edited && !tested
@@ -243,15 +266,14 @@ func (server *Server) filesView(ctx context.Context, stored *pipeline.Stored, st
 }
 
 // testedRun is the newest version that ran in the sandbox, or the one a
-// link names. The plan may have changed since it ran.
-func testedRun(generations []store.Generation, wanted string) (store.Generation, sandbox.Verdict, bool) {
-	for _, generation := range generations {
-		verdict, tested := pipeline.StoredVerdict(generation)
-		if tested && (wanted == "" || generation.ID == wanted) {
-			return generation, verdict, true
-		}
+// link names, read alone. The plan may have changed since it ran.
+func (server *Server) testedRun(ctx context.Context, projectID, wanted string) (store.Generation, sandbox.Verdict, bool, error) {
+	generation, found, err := server.workspace().Store.TestedGeneration(ctx, projectID, wanted)
+	if err != nil || !found {
+		return store.Generation{}, sandbox.Verdict{}, false, err
 	}
-	return store.Generation{}, sandbox.Verdict{}, false
+	verdict, tested := pipeline.StoredVerdict(generation)
+	return generation, verdict, tested, nil
 }
 
 // failureText names a failed run the way the sandbox judged it.
@@ -261,28 +283,24 @@ func failureText(verdict sandbox.Verdict) string {
 
 // versionRows lists a project's versions with what each one changed: the
 // first plan, a Review change, an edit of compose.yaml or a repair.
-func versionRows(generations []store.Generation, current string) []versionRow {
-	rows := make([]versionRow, 0, len(generations))
-	for _, generation := range generations {
-		row := versionRow{ID: generation.ID, Number: generation.Number, Engine: generation.Engine, When: generation.CreatedAt,
-			Current: generation.ID == current, Result: "not tested", Tone: toneNeutral, Change: "Review changes"}
-		var options pipeline.Options
-		_ = json.Unmarshal([]byte(generation.OptionsJSON), &options)
+func versionRows(summaries []store.GenerationSummary, current string) []versionRow {
+	rows := make([]versionRow, 0, len(summaries))
+	for _, summary := range summaries {
+		row := versionRow{ID: summary.ID, Number: summary.Number, Engine: summary.Engine, When: summary.CreatedAt,
+			Current: summary.ID == current, Result: "not tested", Tone: toneNeutral, Change: "Review changes", Tested: summary.Tested()}
 		switch {
-		case options.Edited:
+		case summary.Edited:
 			row.Change = "Edited by you"
-		case generation.Iteration > 1:
-			row.Change = fmt.Sprintf("Repair, attempt %d", generation.Iteration)
+		case summary.Iteration > 1:
+			row.Change = fmt.Sprintf("Repair, attempt %d", summary.Iteration)
 		case row.Number == 1:
 			row.Change = "Initial plan"
 		}
-		verdict, tested := pipeline.StoredVerdict(generation)
-		row.Tested = tested
-		if tested && verdict.Passed() {
+		if summary.Passed() {
 			row.Result, row.Tone = "passed", toneOk
 		}
-		if tested && !verdict.Passed() {
-			row.Result, row.Tone, row.Detail = "failed", toneDanger, verdict.Detail
+		if summary.Tested() && !summary.Passed() {
+			row.Result, row.Tone, row.Detail = "failed", toneDanger, summary.Detail
 		}
 		rows = append(rows, row)
 	}
@@ -408,7 +426,7 @@ func filesBanner(stored *pipeline.Stored) (tone, headline, summary string) {
 		" (" + countText(secrets, "secret", "secrets") + ") · stored encrypted"
 	switch project.Status {
 	case store.StatusPassed:
-		return toneOk, passedText(stored.Generation), "Tested in a sandbox, which has been removed · " + summary
+		return toneOk, passedText(stored.Generation), "Tested in a disposable sandbox, which has been removed; nothing is deployed until you save and start it · " + summary
 	case store.StatusBlocked:
 		return toneDanger, "Blocked by the policy gate", "Resolve the findings on the Review page · " + summary
 	case store.StatusFailed, store.StatusNeedsHuman:
@@ -420,9 +438,9 @@ func filesBanner(stored *pipeline.Stored) (tone, headline, summary string) {
 func passedText(generation store.Generation) string {
 	verdict, found := pipeline.StoredVerdict(generation)
 	if !found {
-		return "Passed"
+		return sandboxPassed
 	}
-	return fmt.Sprintf("Passed on attempt %d, %s", verdict.Iteration, verdict.Duration.Round(durationPrecision))
+	return fmt.Sprintf(sandboxPassedOn, verdict.Iteration, verdict.Duration.Round(durationPrecision))
 }
 
 // locationOptions are where Save may write: the profile's save folder,
@@ -442,7 +460,7 @@ func (server *Server) locationOptions(current string) []option {
 		{Value: locationCustom, Label: "Another folder"},
 	}
 	if current == "" {
-		current = locationData
+		current = server.defaultLocation()
 	}
 	for index := range options {
 		options[index].Selected = options[index].Value == current
@@ -497,6 +515,9 @@ func (server *Server) save(writer http.ResponseWriter, request *http.Request, cu
 		var written export.Written
 		written, err = pipeline.Export(ctx, server.as(current.user.Username), stored, target, request.PostFormValue(fieldOverwrite) != "", viaWeb)
 		state.saved = written.Directory
+	}
+	if err == nil {
+		err = pipeline.RememberDestination(ctx, server.workspace().Store, stored.Project, pipeline.Destination{Location: state.location, Custom: state.custom, Folder: state.folder})
 	}
 	switch {
 	case errors.Is(err, export.ErrExists):
@@ -580,12 +601,16 @@ func (server *Server) copyShell(writer http.ResponseWriter, request *http.Reques
 	if err != nil {
 		return err
 	}
+	script, err := export.Shell(bundle)
+	if err != nil {
+		return err
+	}
 	details := map[string]any{"generation": stored.Generation.ID, "via": "clipboard"}
 	if err := server.workspace().Store.Audit(ctx, webActorPrefix+current.user.Username, store.ActionExport, stored.Project.ID, details); err != nil {
 		return err
 	}
 	writer.Header().Set(contentType, plainText)
-	_, err = writer.Write(export.Shell(bundle)) //nolint:gosec // G705: served as text/plain with nosniff; the commands are exactly what was asked for
+	_, err = writer.Write(script) //nolint:gosec // G705: served as text/plain with nosniff; the commands are exactly what was asked for
 	return err
 }
 

@@ -38,6 +38,16 @@
     {{else}}<p class="card-body muted small">Upstream ships these variants. Choose another and apply to generate the project again from it; the values you set and the stored secrets are kept.</p>{{end}}
   </section>
   {{end}}
+  {{if .MainServices}}
+  <section class="card" aria-labelledby="main-service-title">
+    <div class="card-head"><h2 id="main-service-title">{{template "icon-file"}}Main service</h2><span class="note">the one people open</span></div>
+    <fieldset class="option-list">
+      <legend class="visually-hidden">Service the plan treats as the app</legend>
+      {{range .MainServices}}<label class="option{{if .Disabled}} option-off{{end}}"><input type="radio" name="app_service" value="{{.Value}}"{{if .Selected}} checked{{end}}{{if .Disabled}} disabled{{end}}><span class="option-text"><span class="option-name mono">{{.Label}}</span><span class="option-sub mono">{{.Sub}}</span></span></label>{{end}}
+    </fieldset>
+    <p class="card-body muted small">{{if .MainReason}}Chosen because: {{.MainReason}}. {{end}}{{if .ReadOnly}}Files you uploaded or pasted are kept only for their run, so this cannot be switched here.{{else}}Choose another and apply to generate the project again around it; the values you set and the stored secrets are kept.{{end}}</p>
+  </section>
+  {{end}}
   <div class="columns">
     <section class="card" aria-labelledby="expose-title">
       <div class="card-head"><h2 id="expose-title">{{template "icon-network"}}Expose via</h2></div>
@@ -63,6 +73,27 @@
         {{range .Storage}}<label class="option{{if .Disabled}} option-off{{end}}"><input type="radio" name="storage" value="{{.Value}}"{{if .Selected}} checked{{end}}{{if .Disabled}} disabled{{end}}><span class="option-text"><span class="option-name">{{.Label}}</span><span class="option-sub">{{.Sub}}</span></span></label>{{end}}
       </fieldset>
     </section>
+    {{if .Mounts}}
+    <section class="card" aria-labelledby="mounts-title">
+      <div class="card-head"><h2 id="mounts-title">{{template "icon-drive"}}Mounts</h2><span class="note">where each one's data lives</span></div>
+      <div class="table-scroll">
+        <table class="table">
+          <thead><tr><th scope="col">Mount</th><th scope="col">Kept in</th><th scope="col">Host path</th><th scope="col">Read-only</th></tr></thead>
+          <tbody>
+            {{range .Mounts}}
+            <tr>
+              <th scope="row"><input type="hidden" name="mount.{{.Key}}" value="1"><span class="mono">{{.Service}}:{{.Path}}</span></th>
+              <td><select name="mount_storage.{{.Key}}" aria-label="Where {{.Service}}:{{.Path}} is kept">{{range .Storages}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></td>
+              <td><input class="mono" name="mount_source.{{.Key}}" type="text" value="{{.Source}}" placeholder="/mnt/media" aria-label="Host path for {{.Service}}:{{.Path}}" spellcheck="false"></td>
+              <td><input type="checkbox" name="mount_ro.{{.Key}}" aria-label="Mount {{.Service}}:{{.Path}} read-only"{{if .ReadOnly}} checked{{end}}></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      <p class="card-body muted small">A mount follows the Storage choice above unless you say otherwise here, so a database can stay a named volume while the app's data sits in a folder. An existing path on the Docker host, such as a shared media folder, is mounted only after you grant the request for exactly that path under Needs; composewright never creates or changes anything there.</p>
+    </section>
+    {{end}}
     <section class="card" aria-labelledby="needs-title">
       <div class="card-head"><h2 id="needs-title">{{template "icon-shield"}}Needs</h2>{{if .Needed}}<span class="chip chip-danger push-right">{{plural .Needed "request" "requests"}}</span>{{else}}<span class="chip chip-ok push-right">none requested</span>{{end}}</div>
       <fieldset class="option-list">

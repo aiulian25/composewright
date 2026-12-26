@@ -218,9 +218,22 @@
           "type": "string",
           "description": "What is stored there, e.g. \"database and attachments\"."
         },
+        "storage": {
+          "type": "string",
+          "enum": ["", "named", "folder", "host_path"],
+          "description": "Where this mount's data lives; a person chooses it. Leave empty: the project's storage style decides. composewright clears whatever a model writes here."
+        },
+        "source": {
+          "type": "string",
+          "description": "For storage host_path only: the existing path on the Docker host. A person chooses it; composewright clears whatever a model writes here."
+        },
+        "read_only": {
+          "type": "boolean",
+          "description": "True when the container only reads the mount, as upstream marks a folder :ro."
+        },
         "provenance": { "$ref": "#/$defs/provenance" }
       },
-      "required": ["name", "container_path", "description", "provenance"],
+      "required": ["name", "container_path", "description", "storage", "source", "read_only", "provenance"],
       "additionalProperties": false
     },
     "config_file": {

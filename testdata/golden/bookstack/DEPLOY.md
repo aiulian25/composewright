@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:6875
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep bookstack`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep bookstack`); `docker compose down -v` deletes them: config, mariadb-data.
 
 ## After the first start
 

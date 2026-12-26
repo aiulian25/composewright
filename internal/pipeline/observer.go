@@ -18,14 +18,17 @@ const (
 	StepValidate = "validate"
 	StepRepair   = "repair"
 
+	// StateQueued is a stage waiting for a resource other runs hold.
+	StateQueued  = "queued"
 	StateRunning = "running"
 	StateDone    = "done"
 	StateFailed  = "failed"
 	StateSkipped = "skipped"
 )
 
-// Step reports that a stage started, finished, failed or was skipped. Note
-// carries the reason for a failure or a skip.
+// Step reports that a stage is queued, started, finished, failed or was
+// skipped. Note carries the reason for a failure or a skip, or what a
+// queued stage waits for.
 type Step struct {
 	Name  string `json:"name"`
 	State string `json:"state"`

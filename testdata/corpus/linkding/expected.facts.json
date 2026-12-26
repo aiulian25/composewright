@@ -1,6 +1,9 @@
 {
   "files": [
     ".env.sample",
+    ".github/workflows/build-test.yaml",
+    ".github/workflows/build.yaml",
+    ".github/workflows/main.yaml",
     "README.md",
     "bookmarks/admin.py",
     "bookmarks/management/commands/create_initial_superuser.py",
@@ -2341,6 +2344,94 @@
   ],
   "images": [
     {
+      "reference": "ghcr.io/sissbruecker/linkding:test",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build-test.yaml",
+        "line": 38
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:buildcache",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build-test.yaml",
+        "line": 41
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:test-alpine",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build-test.yaml",
+        "line": 51
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:buildcache-alpine",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build-test.yaml",
+        "line": 54
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:test-plus",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build-test.yaml",
+        "line": 64
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:test-plus-alpine",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build-test.yaml",
+        "line": 77
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:latest",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build.yaml",
+        "line": 44
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build.yaml",
+        "line": 45
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:latest-alpine",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build.yaml",
+        "line": 60
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:latest-plus",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build.yaml",
+        "line": 76
+      }
+    },
+    {
+      "reference": "ghcr.io/sissbruecker/linkding:latest-plus-alpine",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/build.yaml",
+        "line": 92
+      }
+    },
+    {
       "reference": "sissbruecker/linkding:latest",
       "kind": "compose",
       "location": {
@@ -2522,7 +2613,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "//github.com/sissbruecker/linkding/blob/master/docker-compose.yml",
       "location": {
         "file": "docs/src/content/docs/installation.md",
         "line": 69

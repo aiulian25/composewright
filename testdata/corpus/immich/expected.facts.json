@@ -1,5 +1,32 @@
 {
   "files": [
+    ".github/workflows/auto-close.yml",
+    ".github/workflows/backport.yml",
+    ".github/workflows/build-mobile.yml",
+    ".github/workflows/cache-cleanup.yml",
+    ".github/workflows/check-openapi.yml",
+    ".github/workflows/cli.yml",
+    ".github/workflows/close-duplicates.yml",
+    ".github/workflows/codeql-analysis.yml",
+    ".github/workflows/docker.yml",
+    ".github/workflows/docs-build.yml",
+    ".github/workflows/docs-deploy.yml",
+    ".github/workflows/docs-destroy.yml",
+    ".github/workflows/draft-release.yml",
+    ".github/workflows/fdroid.yml",
+    ".github/workflows/fix-format.yml",
+    ".github/workflows/merge-translations.yml",
+    ".github/workflows/migration-order.yml",
+    ".github/workflows/org-pr-require-conventional-commit.yml",
+    ".github/workflows/org-zizmor.yml",
+    ".github/workflows/pr-label-validation.yml",
+    ".github/workflows/pr-labeler.yml",
+    ".github/workflows/prepare-release.yml",
+    ".github/workflows/preview-label.yaml",
+    ".github/workflows/sdk.yml",
+    ".github/workflows/static_analysis.yml",
+    ".github/workflows/test.yml",
+    ".github/workflows/weblate-lock.yml",
     "README.md",
     "deployment/.env",
     "docker/README.md",
@@ -5806,6 +5833,22 @@
   ],
   "images": [
     {
+      "reference": "ghcr.io/immich-app/mdq:main",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/close-duplicates.yml",
+        "line": 42
+      }
+    },
+    {
+      "reference": "ghcr.io/immich-app/postgres:14-vectorchord0.4.3",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/test.yml",
+        "line": 768
+      }
+    },
+    {
       "reference": "immich-server-dev:latest",
       "kind": "compose",
       "location": {
@@ -6154,7 +6197,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/docker-compose.yml",
       "location": {
         "file": "docker/README.md",
         "line": 3
@@ -6210,28 +6253,28 @@
       }
     },
     {
-      "text": "container-compose-overrides.yml",
+      "text": ".devcontainer/server/container-compose-overrides.yml",
       "location": {
         "file": "docs/docs/developer/devcontainers.md",
         "line": 143
       }
     },
     {
-      "text": "docker-compose.dev.yml",
+      "text": "/docker/docker-compose.dev.yml",
       "location": {
         "file": "docs/docs/developer/devcontainers.md",
         "line": 428
       }
     },
     {
-      "text": "container-compose-overrides.yml",
+      "text": "/.devcontainer/server/container-compose-overrides.yml",
       "location": {
         "file": "docs/docs/developer/devcontainers.md",
         "line": 429
       }
     },
     {
-      "text": "docker-compose.dev.yml",
+      "text": "docker/docker-compose.dev.yml",
       "location": {
         "file": "docs/docs/developer/setup.md",
         "line": 88
@@ -6308,7 +6351,7 @@
       }
     },
     {
-      "text": "hwaccel.transcoding.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/hwaccel.transcoding.yml",
       "location": {
         "file": "docs/docs/features/hardware-transcoding.md",
         "line": 142
@@ -6371,28 +6414,28 @@
       }
     },
     {
-      "text": "hwaccel.ml.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/hwaccel.ml.yml",
       "location": {
         "file": "docs/docs/features/ml-hardware-acceleration.md",
         "line": 164
       }
     },
     {
-      "text": "prometheus.yml",
+      "text": "./prometheus.yml",
       "location": {
         "file": "docs/docs/features/monitoring.md",
         "line": 47
       }
     },
     {
-      "text": "prometheus.yml",
+      "text": "/etc/prometheus/prometheus.yml",
       "location": {
         "file": "docs/docs/features/monitoring.md",
         "line": 47
       }
     },
     {
-      "text": "prometheus.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/prometheus.yml",
       "location": {
         "file": "docs/docs/features/monitoring.md",
         "line": 151
@@ -6455,7 +6498,7 @@
       }
     },
     {
-      "text": "hwaccel.ml.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/hwaccel.ml.yml",
       "location": {
         "file": "docs/docs/guides/remote-machine-learning.md",
         "line": 19
@@ -6511,7 +6554,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/docker-compose.yml",
       "location": {
         "file": "docs/docs/install/portainer.md",
         "line": 12
@@ -6525,7 +6568,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/docker-compose.yml",
       "location": {
         "file": "docs/docs/install/qnap.md",
         "line": 53
@@ -6553,7 +6596,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/docker-compose.yml",
       "location": {
         "file": "docs/docs/install/script.md",
         "line": 27
@@ -6567,7 +6610,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/docker-compose.yml",
       "location": {
         "file": "docs/docs/install/synology.md",
         "line": 26
@@ -6609,7 +6652,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "//github.com/immich-app/immich/releases/latest/download/docker-compose.yml",
       "location": {
         "file": "docs/docs/install/unraid.md",
         "line": 55
@@ -6641,6 +6684,18 @@
       "location": {
         "file": "docs/docs/install/upgrading.md",
         "line": 118
+      }
+    }
+  ],
+  "compose_sets": [
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-pgadmin.yml"
+      ],
+      "location": {
+        "file": "docs/docs/guides/database-gui.md",
+        "line": 31
       }
     }
   ],

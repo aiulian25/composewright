@@ -19,8 +19,14 @@ import (
 // projects before reading their files. Shared configs are bundled as opaque
 // files, not treated as another project's Compose/README deployment facts.
 func ExtractSource(ctx context.Context, source *fetch.Source) (*Facts, error) {
+	return ExtractSourceWith(ctx, source, nil)
+}
+
+// ExtractSourceWith is ExtractSource that keeps the facts it reads in
+// memo and takes them from there when the same files are read again.
+func ExtractSourceWith(ctx context.Context, source *fetch.Source, memo *Memo) (*Facts, error) {
 	if source.Subdir == "" {
-		return Extract(ctx, source.Directory)
+		return extractDirectory(ctx, source.Directory, memo)
 	}
 	if !fetch.SafeRepositoryPath(source.Subdir, false) {
 		return nil, errors.New("unsafe subproject root")
@@ -195,7 +201,7 @@ func ExtractSource(ctx context.Context, source *fetch.Source) (*Facts, error) {
 	}
 	slices.Sort(shared)
 	slices.SortFunc(files, func(a, b sourceFile) int { return strings.Compare(a.relative, b.relative) })
-	facts, err := factsFromFiles(ctx, files, unreadable, &Facts{SourceRoot: source.Subdir, SharedFiles: shared})
+	facts, err := memo.facts(ctx, files, unreadable, &Facts{SourceRoot: source.Subdir, SharedFiles: shared})
 	if err != nil {
 		return nil, err
 	}

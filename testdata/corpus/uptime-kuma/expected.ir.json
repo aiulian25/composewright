@@ -43,6 +43,9 @@
           "name": "data",
           "container_path": "/app/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "compose.yaml:6",
@@ -118,6 +121,11 @@
       "claim": "compose file compose.yaml chosen among 2 upstream compose files",
       "file": "compose.yaml",
       "line": 1
+    },
+    {
+      "claim": "service uptime-kuma is the app: its image is named as the repository; the documentation names its image; upstream publishes its port; it is named as the repository",
+      "file": "compose.yaml",
+      "line": 2
     },
     {
       "claim": "app image docker.io/louislam/uptime-kuma",

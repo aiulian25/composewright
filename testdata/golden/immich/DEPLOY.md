@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:2283
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep immich-server`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep immich-server`); `docker compose down -v` deletes them: library, model-cache, redis-data, postgres.
 
 ## Optional settings
 

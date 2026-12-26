@@ -679,6 +679,7 @@
     if (!item) {
       return false;
     }
+    var leftTheLine = item.getAttribute("data-state") === "queued" && step.state !== "queued";
     item.setAttribute("data-state", step.state);
     var state = item.querySelector("[data-step-state]");
     if (state) {
@@ -687,6 +688,10 @@
     var detail = item.querySelector("[data-step-detail]");
     if (detail && step.note) {
       detail.textContent = step.note;
+    }
+    // A step that waited in line shows what it does again once it starts.
+    if (detail && !step.note && leftTheLine) {
+      detail.textContent = detail.getAttribute("data-step-about");
     }
     return step.state !== "done";
   }
@@ -736,6 +741,18 @@
       }
       if (item.kind === "step" && kind === "generate") {
         updateStep(item.step);
+        return;
+      }
+      // A test waiting for a sandbox shows its place in the line; the
+      // page is rendered anew once it starts.
+      var waiting = element.hasAttribute("data-queued");
+      if (item.kind === "step" && kind === "validate" && waiting && item.step.state !== "queued") {
+        stream.close();
+        window.location.reload();
+        return;
+      }
+      if (item.kind === "step" && kind === "validate" && waiting) {
+        element.querySelector("[data-job-detail]").textContent = item.step.note;
         return;
       }
       if (item.kind === "step" && kind === "validate") {

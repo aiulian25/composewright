@@ -3,10 +3,14 @@ package pipeline
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +28,7 @@ import (
 	"github.com/aiulian25/composewright/internal/images"
 	"github.com/aiulian25/composewright/internal/ir"
 	"github.com/aiulian25/composewright/internal/netguard"
+	"github.com/aiulian25/composewright/internal/parallel"
 	"github.com/aiulian25/composewright/internal/policy"
 	"github.com/aiulian25/composewright/internal/rules"
 	"github.com/aiulian25/composewright/internal/store"
@@ -41,6 +46,11 @@ type mirrorRegistry struct {
 	// asked are the request paths the registry got.
 	asked      []string
 	askedMutex sync.Mutex
+	// delay is how long a request takes to answer; inFlight and
+	// mostInFlight count the requests open at once.
+	delay        time.Duration
+	inFlight     int
+	mostInFlight int
 }
 
 // wasAsked reports a request about repository after the first since.
@@ -63,8 +73,15 @@ func newMirrorRegistry(t *testing.T, cache images.Cache) (*mirrorRegistry, *imag
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		mirror.askedMutex.Lock()
 		mirror.asked = append(mirror.asked, request.URL.Path)
+		mirror.inFlight++
+		mirror.mostInFlight = max(mirror.mostInFlight, mirror.inFlight)
+		delay := mirror.delay
 		mirror.askedMutex.Unlock()
+		time.Sleep(delay)
 		served.ServeHTTP(writer, request)
+		mirror.askedMutex.Lock()
+		mirror.inFlight--
+		mirror.askedMutex.Unlock()
 	}))
 	t.Cleanup(server.Close)
 	host := strings.TrimPrefix(server.URL, "http://")
@@ -81,6 +98,13 @@ func newMirrorRegistry(t *testing.T, cache images.Cache) (*mirrorRegistry, *imag
 // and returns its digest.
 func (mirror *mirrorRegistry) push(repository, tag string) string {
 	mirror.t.Helper()
+	return mirror.pushLabelled(repository, tag, map[string]string{images.VersionLabel: tag})
+}
+
+// pushLabelled stores a new image under repository:tag with labels, and
+// returns its digest.
+func (mirror *mirrorRegistry) pushLabelled(repository, tag string, labels map[string]string) string {
+	mirror.t.Helper()
 	image, err := random.Image(256, 1)
 	if err != nil {
 		mirror.t.Fatal(err)
@@ -89,7 +113,7 @@ func (mirror *mirrorRegistry) push(repository, tag string) string {
 	if err != nil {
 		mirror.t.Fatal(err)
 	}
-	file.Config.Labels = map[string]string{images.VersionLabel: tag}
+	file.Config.Labels = labels
 	file.Created = v1.Time{Time: minifluxBuilt}
 	if image, err = mutate.ConfigFile(image, file); err != nil {
 		mirror.t.Fatal(err)
@@ -103,6 +127,148 @@ func (mirror *mirrorRegistry) push(repository, tag string) string {
 	}
 	digest, _ := image.Digest()
 	return digest.String()
+}
+
+// TestSubprojectImageMatchesItsRepository: a project read from a folder of
+// a repository keeps that link as its source, and its app image's source
+// label, which names the repository, still counts as a match.
+func TestSubprojectImageMatchesItsRepository(t *testing.T) {
+	ctx := context.Background()
+	dependencies := testDependencies(t, &scriptedDocker{states: []string{healthy}})
+	generated(t, dependencies)
+	const repository, folder = "https://github.com/miniflux/v2", "https://github.com/miniflux/v2/tree/main/packaging/docker"
+	project, err := dependencies.Workspace.Store.FindProject(ctx, "miniflux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.SourceURL = folder
+	if _, err := dependencies.Workspace.Store.SaveProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	before, err := Load(ctx, dependencies.Workspace, "miniflux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror, inspector := newMirrorRegistry(t, dependencies.Workspace.Store)
+	mirror.pushLabelled(minifluxRepository, before.Plan.AppService().Image.Tag, map[string]string{images.SourceLabel: repository + ".git"})
+	dependencies.Inspector = inspector
+	result, err := Revise(ctx, dependencies, "miniflux", Revision{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Source.URL != folder {
+		t.Fatalf("the project's source became %s", result.Source.URL)
+	}
+	app := result.Plan.AppService()
+	matched := slices.ContainsFunc(result.Plan.Evidence, func(evidence ir.Evidence) bool {
+		return strings.Contains(evidence.Claim, "source label matches the repository")
+	})
+	if !matched || slices.ContainsFunc(app.Notes, func(note string) bool { return strings.Contains(note, "source label says") }) {
+		t.Fatalf("the image's source label was not matched: notes %v", app.Notes)
+	}
+}
+
+// stackOf writes a compose file of count services, each its own image,
+// with one more service that runs the first image again.
+func stackOf(t *testing.T, count int) string {
+	t.Helper()
+	directory := t.TempDir()
+	compose := "services:\n"
+	for index := range count {
+		compose += fmt.Sprintf("  app%d:\n    image: docker.io/example/app%d:1.0\n    ports: [\"%d:80\"]\n", index, index, 8080+index)
+	}
+	compose += "  again:\n    image: docker.io/example/app0:1.0\n"
+	if err := os.WriteFile(filepath.Join(directory, "compose.yaml"), []byte(compose), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return directory
+}
+
+// TestImagesAreInspectedAFewAtATime: with a registry that takes a while
+// to answer, a stack's images are asked about a few at a time, never more
+// than the limit at once, each image once though two services run it, in
+// a fraction of the time one after another takes; the plan is the same
+// as from an unhurried registry.
+func TestImagesAreInspectedAFewAtATime(t *testing.T) {
+	const count, each = 8, 60 * time.Millisecond
+	source := stackOf(t, count)
+	options := Options{Source: source, Name: "stack", StopAfter: StageRender, AllowRegistries: []string{"docker.io/example/*"}}
+	generate := func(delay time.Duration) (*Result, *mirrorRegistry, time.Duration) {
+		t.Helper()
+		dependencies := testDependencies(t, &scriptedDocker{})
+		mirror, inspector := newMirrorRegistry(t, dependencies.Workspace.Store)
+		for index := range count {
+			mirror.push(fmt.Sprintf("example/app%d", index), "1.0")
+		}
+		before := mirror.requests()
+		mirror.askedMutex.Lock()
+		mirror.delay, mirror.mostInFlight = delay, 0
+		mirror.askedMutex.Unlock()
+		dependencies.Inspector = inspector
+		started := time.Now()
+		result, err := Generate(context.Background(), dependencies, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mirror.askedMutex.Lock()
+		mirror.asked = mirror.asked[before:]
+		mirror.askedMutex.Unlock()
+		return result, mirror, time.Since(started)
+	}
+	unhurried, calm, _ := generate(0)
+	slowed, mirror, took := generate(each)
+	// Each registry holds its own random images, so only the digests may
+	// differ.
+	digest := regexp.MustCompile(`sha256:[a-f0-9]{64}`)
+	undated := func(result *Result) string { return digest.ReplaceAllString(string(result.Files.Compose), "sha256:x") }
+	if undated(unhurried) != undated(slowed) || len(slowed.Inspected) != count {
+		t.Fatalf("the plan depends on how the registry answers: %d images inspected", len(slowed.Inspected))
+	}
+	for index := range count {
+		pinned := fmt.Sprintf("docker.io/example/app%d:1.0@sha256:", index)
+		if !strings.Contains(string(slowed.Files.Compose), pinned) {
+			t.Fatalf("compose.yaml does not pin %s", pinned)
+		}
+	}
+	requests := mirror.requests()
+	if requests != calm.requests() {
+		t.Fatalf("%d requests, an unhurried run %d: work was repeated or left out", requests, calm.requests())
+	}
+	mirror.askedMutex.Lock()
+	most := mirror.mostInFlight
+	mirror.askedMutex.Unlock()
+	if most > parallel.Requests || most < 2 {
+		t.Fatalf("%d requests at once, want more than one and at most %d", most, parallel.Requests)
+	}
+	if oneByOne := time.Duration(requests) * each; took > oneByOne*2/3 {
+		t.Fatalf("%d requests took %s; one after another takes %s", requests, took, oneByOne)
+	}
+}
+
+// TestImageInspectionStopsWhenCancelled: a run that is cancelled while
+// the registry is slow comes back promptly instead of asking about the
+// rest.
+func TestImageInspectionStopsWhenCancelled(t *testing.T) {
+	dependencies := testDependencies(t, &scriptedDocker{})
+	mirror, inspector := newMirrorRegistry(t, dependencies.Workspace.Store)
+	for index := range 8 {
+		mirror.push(fmt.Sprintf("example/app%d", index), "1.0")
+	}
+	mirror.askedMutex.Lock()
+	mirror.delay = 300 * time.Millisecond
+	mirror.askedMutex.Unlock()
+	dependencies.Inspector = inspector
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	before, started := mirror.requests(), time.Now()
+	options := Options{Source: stackOf(t, 8), Name: "stack", StopAfter: StageRender, AllowRegistries: []string{"docker.io/example/*"}}
+	_, _ = Generate(ctx, dependencies, options)
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("a cancelled run took %s to come back", took)
+	}
+	if asked := mirror.requests() - before; asked > 2*parallel.Requests {
+		t.Fatalf("%d requests were sent though the run was cancelled", asked)
+	}
 }
 
 func statusOf(t *testing.T, statuses []ImageStatus, service string) ImageStatus {

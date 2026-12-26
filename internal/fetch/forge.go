@@ -30,12 +30,16 @@ const (
 	notFoundError      = "%s: repository or ref not found (private repositories need a token for %s in scm.token_refs)"
 	statusError        = "%s: unexpected status %s"
 	probeError         = "ask %s which forge it runs: %w"
-	unknownForgeError  = "%s answers neither as Gitea nor as GitLab for %s (private repositories need a token for it in scm.token_refs)"
+	// maxNameLength is the longest owner, group or repository name read.
+	maxNameLength     = 100
+	nestedOwnerError  = "%s: %s runs Gitea, whose repositories are <owner>/<name>; give the repository's own link"
+	unknownForgeError = "%s answers neither as Gitea nor as GitLab for %s (private repositories need a token for it in scm.token_refs)"
 )
 
 // repositoryURL is a repository on a code host other than GitHub: the
-// scheme and host with any port, the owner and the repository.
-var repositoryURL = regexp.MustCompile(`^(https?://([A-Za-z0-9.-]{1,253})(?::[0-9]{1,5})?)/([A-Za-z0-9._-]{1,100})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?$`)
+// scheme and host with any port, the owner, which on GitLab may be groups
+// nested in one another, and the repository.
+var repositoryURL = regexp.MustCompile(`^(https?://([A-Za-z0-9.-]{1,253})(?::[0-9]{1,5})?)/((?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+)/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?$`)
 
 // relativeNames would climb out of an API path instead of naming an owner
 // or a repository.
@@ -55,6 +59,12 @@ type Location struct {
 	Host       string
 	Owner      string
 	Repository string
+}
+
+// nested reports whether the owner is a group inside another, as only
+// GitLab has them.
+func (location Location) nested() bool {
+	return strings.Contains(location.Owner, "/")
 }
 
 // URL is the form stored and compared everywhere.
@@ -81,7 +91,16 @@ func ParseRepository(text string) (Location, bool) {
 	host, owner, repository := strings.ToLower(match[2]), match[3], match[4]
 	// A GitHub URL ParseGitHub refuses, such as plain http, stays refused.
 	onGitHub := strings.TrimPrefix(host, wwwPrefix) == GitHubHost
-	climbsOut := slices.Contains(relativeNames, owner) || slices.Contains(relativeNames, repository)
+	groups := strings.Split(owner, "/")
+	climbsOut := slices.Contains(relativeNames, repository) || slices.ContainsFunc(groups, func(group string) bool {
+		return slices.Contains(relativeNames, group) || len(group) > maxNameLength
+	})
+	// A page of a repository, such as /src/branch/main, is no group.
+	names := append(slices.Clone(groups), repository)
+	isPage := slices.Contains(names, gitlabMarker) || len(names) > 2 && isRepositoryPage(names[2])
+	if len(groups) > maxNamespaceDepth || isPage {
+		return Location{}, false
+	}
 	if onGitHub || climbsOut {
 		return Location{}, false
 	}
@@ -91,8 +110,9 @@ func ParseRepository(text string) (Location, bool) {
 // Remote downloads a repository tarball from its code host through the
 // guarded SCM client, at ref, else at its latest release, else at its
 // default branch, and keeps only the files extraction reads, as GitHub
-// does. token is the code host's own.
-func Remote(ctx context.Context, guard *netguard.Guard, token string, location Location, ref string) (*Source, error) {
+// does. token is the code host's own; retrieval is what an earlier fetch
+// of the repository taught.
+func Remote(ctx context.Context, guard *netguard.Guard, token string, location Location, ref string, retrieval Retrieval) (*Source, error) {
 	if ref != "" && !validRef(ref) {
 		return nil, fmt.Errorf(invalidRef, ref)
 	}
@@ -102,9 +122,12 @@ func Remote(ctx context.Context, guard *netguard.Guard, token string, location L
 	}
 	switch kind {
 	case SourceGitHub:
-		return GitHub(ctx, guard, token, location.Owner, location.Repository, ref)
+		return GitHubBy(ctx, guard, token, location.Owner, location.Repository, ref, retrieval)
 	case SourceGitLab:
 		return gitlab(ctx, gitlabAPI(guard, token), location, ref)
+	}
+	if location.nested() {
+		return nil, fmt.Errorf(nestedOwnerError, location, location.Host)
 	}
 	return gitea(ctx, giteaAPI(guard, token), location, ref)
 }

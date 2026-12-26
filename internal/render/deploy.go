@@ -3,6 +3,7 @@ package render
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -14,6 +15,25 @@ import (
 // noWebPortLine is the Open it line for an app that has neither a published
 // port nor a web port another container could reach.
 const noWebPortLine = "No port is published, and the app has no web port to open."
+
+const (
+	modeReadOnly        = "read-only"
+	modeReadWrite       = "read-write"
+	hostPathLine        = "%s, mounted %s at %s in %s"
+	unresolvedOwnerLine = "%s (%s): %s"
+	commentPrefix       = "    # "
+	ownerProjectFolder  = "the stack's own folder, for the user who manages its files; not the data folders in it"
+	ownerFixedUser      = "%s runs as this user"
+	ownerIdentity       = "%s runs as the PUID:PGID in .env; change both together"
+	ownerTakenOver      = "the image takes ownership of its data folder itself when it first starts; leave it"
+	ownerUnknown        = "the image does not say which user writes here; if the app reports a permission error, give the folder to the user its logs name"
+)
+
+// plainShellWord matches text no shell expands, splits or reads as syntax.
+var plainShellWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// lineBreaks keeps a command on its line of the indented block.
+var lineBreaks = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
 
 // Deploy writes DEPLOY.md: how to start the stack, where it is reached, what
 // to do on the proxy side, storage preparation and first-login steps.
@@ -143,30 +163,102 @@ func pathStep(network config.ProfileNetwork, host, path, target string) (string,
 	return "", false
 }
 
+// storageSection says where each mount's data lives and what to prepare:
+// named volumes, the folders to create with who must own each, and the
+// host paths that must already be there. Ownership is given per folder and
+// never recursively: the user an image runs as when that is fixed, the
+// PUID and PGID of an image that takes them, nothing for a database or
+// cache that takes its folder over itself, and a plain statement when the
+// image does not say.
 func (options Options) storageSection(plan *ir.IR, write func(string, ...any)) {
-	if options.Storage != config.StorageBind {
-		write("## Data")
-		write("")
-		write("Data lives in named Docker volumes (`docker volume ls | grep %s`); `docker compose down -v` deletes them.", plan.App.Name)
-		write("")
-		return
-	}
-	storage := options.Profile.Storage
-	write("## Prepare the data folders")
-	write("")
-	write("Create the bind-mounted folders before the first start:")
-	write("")
-	for _, service := range plan.Services {
-		owner := folderOwner(service, storage.Owner)
+	var named, existing, unresolved []string
+	var commands []string
+	for index := range plan.Services {
+		service := &plan.Services[index]
 		for _, volume := range service.Volumes {
-			path := BindSource(storage, plan.App.Name, volume.Name)
-			write("    mkdir -p %s", path)
-			if owner != "" {
-				write("    sudo chown %s %s", owner, path)
+			switch options.MountStorage(volume) {
+			case ir.MountNamed:
+				named = append(named, volume.Name)
+			case ir.MountHostPath:
+				existing = append(existing, fmt.Sprintf(hostPathLine, volume.Source, mountMode(volume), volume.ContainerPath, service.Name))
+			default:
+				folder := shellWord(BindSource(options.Profile.Storage, plan.App.Name, volume.Name))
+				commands = append(commands, "mkdir -p -- "+folder)
+				owner, reason := options.dataOwner(service)
+				if owner == "" {
+					unresolved = append(unresolved, fmt.Sprintf(unresolvedOwnerLine, folder, service.Name, reason))
+					continue
+				}
+				commands = append(commands, "sudo chown -- "+shellWord(owner)+" "+folder+commentPrefix+lineBreaks.Replace(reason))
 			}
 		}
 	}
-	write("")
+	if storage := options.Profile.Storage; len(commands) > 0 && storage.Owner != "" && storage.BasePath != "" {
+		// The stack's own folder goes to the person who manages its files;
+		// the data folders in it keep the owners given above.
+		project := shellWord(strings.NewReplacer(config.LayoutBase, storage.BasePath, config.LayoutProject, plan.App.Name).Replace(storage.SaveDir))
+		commands = append([]string{"mkdir -p -- " + project, "sudo chown -- " + shellWord(storage.Owner) + " " + project + commentPrefix + ownerProjectFolder}, commands...)
+	}
+	if len(named) > 0 {
+		write("## Data")
+		write("")
+		write("These live in named Docker volumes (`docker volume ls | grep %s`); `docker compose down -v` deletes them: %s.", plan.App.Name, strings.Join(slices.Compact(named), ", "))
+		write("")
+	}
+	if len(commands) > 0 {
+		write("## Prepare the data folders")
+		write("")
+		write("Create the bind-mounted folders on the Docker host before the first start. Each is given to the one user that writes to it; nothing is changed below it:")
+		write("")
+		for _, command := range commands {
+			write("    %s", command)
+		}
+		write("")
+	}
+	if len(unresolved) > 0 {
+		write("Ownership left as it is:")
+		write("")
+		for _, line := range unresolved {
+			write("- %s", line)
+		}
+		write("")
+	}
+	if len(existing) > 0 {
+		write("## Folders that must already exist")
+		write("")
+		write("These paths are on the Docker host and are mounted as they are; composewright creates and changes nothing there:")
+		write("")
+		for _, line := range existing {
+			write("- %s", line)
+		}
+		write("")
+	}
+}
+
+func mountMode(volume ir.Volume) string {
+	if volume.ReadOnly {
+		return modeReadOnly
+	}
+	return modeReadWrite
+}
+
+// dataOwner is who must own a service's data folders, and why: the user
+// the service is told to run as; else the PUID and PGID it is given; else
+// nobody, with what to do about it.
+func (options Options) dataOwner(service *ir.Service) (owner, reason string) {
+	takesIdentity := func(name string) bool {
+		return slices.ContainsFunc(service.Env, func(variable ir.EnvRef) bool { return variable.Key == name })
+	}
+	defaults := options.Profile.Defaults
+	switch {
+	case service.User != "":
+		return service.User, fmt.Sprintf(ownerFixedUser, service.Name)
+	case takesIdentity(variableUserID) && takesIdentity(variableGroupID):
+		return fmt.Sprintf("%d:%d", defaults.PUID, defaults.PGID), fmt.Sprintf(ownerIdentity, service.Name)
+	case service.Role == ir.RoleDB || service.Role == ir.RoleCache:
+		return "", ownerTakenOver
+	}
+	return "", ownerUnknown
 }
 
 // configSection lists the repository's files that travel with the stack.
@@ -186,13 +278,15 @@ func configSection(plan *ir.IR, write func(string, ...any)) {
 	write("")
 }
 
-// folderOwner is who must own a service's bind-mounted folders: the user it
-// runs as when that is fixed, else the profile's owner.
-func folderOwner(service ir.Service, profileOwner string) string {
-	if service.User != "" {
-		return service.User
+// shellWord is value as one literal word of a shell command on one line:
+// as it is when the shell reads nothing into it, else in single quotes with
+// each quote in it closed, escaped and reopened.
+func shellWord(value string) string {
+	value = lineBreaks.Replace(value)
+	if plainShellWord.MatchString(value) {
+		return value
 	}
-	return profileOwner
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func needsSection(plan *ir.IR, options Options, write func(string, ...any)) {

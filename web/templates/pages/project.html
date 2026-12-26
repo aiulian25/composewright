@@ -43,6 +43,7 @@
       </tbody>
     </table>
   </div>
+  {{if gt .History.Pages 1}}<div class="card-foot"><span class="muted small">Page {{.History.Page}} of {{.History.Pages}} · {{.History.Total}} in all</span>{{if .History.Newer}}<a class="button button-small" href="{{.History.Newer}}">Newer</a>{{end}}{{if .History.Older}}<a class="button button-small" href="{{.History.Older}}">Older</a>{{end}}</div>{{end}}
 </section>
 <section class="card" aria-labelledby="audit-title">
   <div class="card-head"><h2 id="audit-title">{{template "icon-book"}}Audit log</h2><span class="note">the latest entries for this project</span></div>

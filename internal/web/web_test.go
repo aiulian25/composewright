@@ -718,8 +718,14 @@ func (harness *harness) checkFiles() {
 	response, page := harness.get("/projects/miniflux/files?file=env")
 	status(t, response, http.StatusOK, page)
 	harness.remember(page)
-	if !strings.Contains(page, "Passed on attempt 1") || !strings.Contains(page, "&lt;hidden") {
+	if !strings.Contains(page, "Sandbox test passed on attempt 1") || !strings.Contains(page, "&lt;hidden") {
 		t.Fatal("the files page does not mask the .env")
+	}
+	// A sandbox pass is named as one; with no base path in the profile a
+	// project never saved is offered the data folder.
+	offered := filepath.Join(harness.server.paths().DataDir, exportsDir, "miniflux", "compose.yaml")
+	if !strings.Contains(page, "nothing is deployed until you save and start it") || !strings.Contains(page, offered) || strings.Contains(page, ">Passed on attempt") {
+		t.Fatal("the files page reads a sandbox pass as a deployment, or offers no folder")
 	}
 	response, page = harness.post("/projects/miniflux/reveal", url.Values{"view": {actionFiles}})
 	status(t, response, http.StatusOK, page)
@@ -1617,64 +1623,165 @@ func TestDockerProblemSaysWhatToChange(t *testing.T) {
 	harness.server.status = &statusCache{now: harness.clock.Now, check: func(context.Context) dockerState {
 		return dockerState{Text: "Docker socket not mounted", Tone: toneDanger, Fix: fix}
 	}}
+	harness.server.status.checkNow(context.Background())
 	response, page := harness.get("/")
 	status(t, response, http.StatusOK, page)
-	for _, want := range []string{`<p class="banner banner-danger" role="status">Docker socket not mounted. ` + fix, `title="` + fix + `"`} {
+	for _, want := range []string{`<p class="banner banner-danger" role="status">Docker socket not mounted. ` + fix, `title="` + fix + ` Checked 0s ago."`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("Home lacks %q", want)
 		}
 	}
 }
 
-// TestDockerCheckRunsOutsideTheLock: a slow Docker check holds no lock, so
-// Settings can forget the state meanwhile. That check, begun under the old
-// settings, then keeps nothing, and neither does one whose page closed.
-func TestDockerCheckRunsOutsideTheLock(t *testing.T) {
-	const patience = time.Second
+// settled waits for the Docker check in flight, if one runs, to end.
+func settled(t *testing.T, cache *statusCache) {
+	t.Helper()
+	cache.mutex.Lock()
+	refreshing := cache.refreshing
+	cache.mutex.Unlock()
+	if refreshing == nil {
+		return
+	}
+	select {
+	case <-refreshing:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the Docker check did not end")
+	}
+}
+
+// TestDockerStatusNeverHoldsAPageUp: a page gets the last known state at
+// once, whatever Docker does: while the first check runs it says so; a
+// state a minute old is served with its age while one check runs behind
+// it, however many pages ask; a daemon that has gone away shows once that
+// check ends.
+func TestDockerStatusNeverHoldsAPageUp(t *testing.T) {
 	fake := &clock{now: time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)}
-	started, release := make(chan struct{}), make(chan struct{})
+	release := make(chan struct{})
+	var checks atomic.Int32
+	answer := atomic.Pointer[dockerState]{}
+	answer.Store(&dockerState{Text: "Docker 29.0.0, rootful", Tone: toneWarn})
+	cache := &statusCache{now: fake.Now, check: func(context.Context) dockerState {
+		checks.Add(1)
+		<-release
+		return *answer.Load()
+	}}
+	asked := func() (dockerState, time.Duration) {
+		t.Helper()
+		started := time.Now()
+		state, age := cache.docker()
+		if waited := time.Since(started); waited > 100*time.Millisecond {
+			t.Fatalf("a page waited %s for Docker", waited)
+		}
+		return state, age
+	}
+	if state, _ := asked(); state.Text != dockerChecking || state.Tone != toneNeutral {
+		t.Fatalf("before any check answered: %+v", state)
+	}
+	for range 20 {
+		asked()
+	}
+	release <- struct{}{}
+	settled(t, cache)
+	if state, age := asked(); state.Text != "Docker 29.0.0, rootful" || age != 0 || checks.Load() != 1 {
+		t.Fatalf("after the first check: %+v, %s old, %d checks", state, age, checks.Load())
+	}
+	fake.advance(statusRefresh - time.Second)
+	if _, age := asked(); age != statusRefresh-time.Second || checks.Load() != 1 {
+		t.Fatalf("a fresh state was checked again: %s old, %d checks", age, checks.Load())
+	}
+	fake.advance(2 * time.Second)
+	answer.Store(&dockerState{Text: "Docker daemon not running", Tone: toneDanger, Fix: "start it"})
+	for range 20 {
+		if state, age := asked(); state.Text != "Docker 29.0.0, rootful" || age != statusRefresh+time.Second {
+			t.Fatalf("a stale state was not served as it was: %+v, %s old", state, age)
+		}
+	}
+	release <- struct{}{}
+	settled(t, cache)
+	if state, age := asked(); state.Tone != toneDanger || state.Fix != "start it" || age != 0 || checks.Load() != 2 {
+		t.Fatalf("a daemon that went away: %+v, %s old, %d checks for 40 pages", state, age, checks.Load())
+	}
+}
+
+// TestDockerStatusFollowsTheSettings: a check begun before the settings
+// changed keeps nothing and another follows it; until that one answers a
+// page is told a check is running, never the old settings' state; forget
+// does not wait for Docker; an explicit check waits and returns what it
+// found.
+func TestDockerStatusFollowsTheSettings(t *testing.T) {
+	fake := &clock{now: time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)}
+	release, began := make(chan struct{}), make(chan struct{}, 8)
 	var checks atomic.Int32
 	cache := &statusCache{now: fake.Now, check: func(context.Context) dockerState {
-		if checks.Add(1) == 1 {
-			close(started)
-			<-release
-		}
-		return dockerState{Text: "Docker 29.0.0, rootful", Tone: toneWarn}
+		number := checks.Add(1)
+		began <- struct{}{}
+		<-release
+		return dockerState{Text: fmt.Sprintf("answer %d", number), Tone: toneOk}
 	}}
-	checked, forgotten := make(chan struct{}), make(chan struct{})
-	go func() {
-		cache.docker(context.Background())
-		close(checked)
-	}()
-	<-started
+	cache.docker()
+	<-began
+	forgotten := make(chan struct{})
 	go func() {
 		cache.forget()
 		close(forgotten)
 	}()
-	waited := false
 	select {
 	case <-forgotten:
-	case <-time.After(patience):
-		waited = true
-	}
-	close(release)
-	<-checked
-	<-forgotten
-	if waited {
+	case <-time.After(time.Second):
 		t.Fatal("forget waited for the Docker check")
 	}
-	cache.docker(context.Background())
-	cache.docker(context.Background())
-	if got := checks.Load(); got != 2 {
-		t.Fatalf("%d checks, want 2: the one begun before forget was kept, or a fresh state was not", got)
+	release <- struct{}{}
+	if state, _ := cache.docker(); state.Text != dockerChecking {
+		t.Fatalf("the check begun under the old settings was kept: %+v", state)
 	}
-	closed, cancel := context.WithCancel(context.Background())
-	cancel()
-	fake.advance(statusRefresh)
-	cache.docker(closed)
-	cache.docker(context.Background())
-	if got := checks.Load(); got != 4 {
-		t.Fatalf("%d checks, want 4: a check whose page closed was kept", got)
+	release <- struct{}{}
+	settled(t, cache)
+	if state, _ := cache.docker(); state.Text != "answer 2" || checks.Load() != 2 {
+		t.Fatalf("after the settings changed: %+v after %d checks", state, checks.Load())
+	}
+	go func() { release <- struct{}{} }()
+	if state := cache.checkNow(context.Background()); state.Text != "answer 3" {
+		t.Fatalf("an explicit check: %+v", state)
+	}
+	if state, age := cache.docker(); state.Text != "answer 3" || age != 0 {
+		t.Fatalf("after an explicit check: %+v, %s old", state, age)
+	}
+}
+
+// TestPagesDoNotWaitForDocker: with a daemon that takes long to answer, a
+// page comes back at once saying Docker is being checked, then shows the
+// state and when it was checked; running the checks under Maintenance
+// asks Docker there and then.
+func TestPagesDoNotWaitForDocker(t *testing.T) {
+	harness := newHarness(t)
+	harness.signUp()
+	release := make(chan struct{})
+	var checks atomic.Int32
+	harness.server.status = &statusCache{now: harness.clock.Now, check: func(context.Context) dockerState {
+		if checks.Add(1) == 1 {
+			<-release
+		}
+		return dockerState{Text: "Docker 29.0.0, rootless", Tone: toneOk}
+	}}
+	started := time.Now()
+	response, page := harness.get("/projects")
+	status(t, response, http.StatusOK, page)
+	if waited := time.Since(started); waited > time.Second || !strings.Contains(page, dockerChecking) || strings.Contains(page, "Checked ") {
+		t.Fatalf("the page waited %s for Docker, or does not say it is being checked", waited)
+	}
+	close(release)
+	settled(t, harness.server.status)
+	harness.clock.advance(20 * time.Second)
+	response, page = harness.get("/projects")
+	status(t, response, http.StatusOK, page)
+	if !strings.Contains(page, "Docker 29.0.0, rootless") || !strings.Contains(page, `title="Checked 20s ago."`) {
+		t.Fatal("the page does not show Docker's state with its age")
+	}
+	harness.remember(page)
+	before := checks.Load()
+	response, page = harness.post("/settings/maintenance/doctor", url.Values{})
+	if checks.Load() != before+1 || !strings.Contains(page, `title="Checked 0s ago."`) {
+		t.Fatalf("running the checks did not ask Docker now: status %d, %d checks", response.StatusCode, checks.Load()-before)
 	}
 }
 
@@ -2883,6 +2990,95 @@ func TestBundledFileIsShownAndSaved(t *testing.T) {
 	}
 	if modes["site/config/nginx.conf"].Perm() != 0o644 || modes["site/config/"] != fs.ModeDir|0o700 {
 		t.Fatalf("zip entries %v", modes)
+	}
+}
+
+// TestDeliveriesCarryTheReviewedCompose: the zip, the shell commands and the
+// saved folder each hold compose.yaml once, byte for byte as Review shows
+// it; a stored version whose bundled file takes that name is refused by all
+// three, and nothing is delivered.
+func TestDeliveriesCarryTheReviewedCompose(t *testing.T) {
+	harness := newHarness(t)
+	harness.signUp()
+	compose := "services:\n  web:\n    image: docker.io/library/nginx:1.27\n    ports: [\"8080:80\"]\n    volumes:\n      - ./nginx.conf:/etc/nginx/nginx.conf:ro\n"
+	fields := map[string]string{"engine": pipeline.EngineRules, "name": "site", "compose": compose, "test": skipTest}
+	response, page := harness.uploadForm("/new", fields, map[string][]byte{"nginx.conf": []byte("events {}\n")})
+	status(t, response, http.StatusSeeOther, page)
+	if job := harness.waitForJob(response.Header.Get("Location")); job.Failure != "" {
+		t.Fatalf("generation: %s", job.Failure)
+	}
+	ctx, opened := context.Background(), harness.server.workspace()
+	stored, err := pipeline.Load(ctx, opened, "site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewed := stored.Generation.ComposeYAML
+	const composeEntry = "site/" + export.ComposeName
+	writesCompose := " > '" + export.ComposeName + "'\n"
+	shellHeaders := map[string]string{csrfHeader: harness.token}
+
+	response, archive := harness.post("/projects/site/download", nil)
+	status(t, response, http.StatusOK, "")
+	reader, err := zip.NewReader(bytes.NewReader([]byte(archive)), int64(len(archive)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]int{}
+	for _, file := range reader.File {
+		entries[file.Name]++
+		if entries[file.Name] > 1 {
+			t.Fatalf("the zip holds %s twice", file.Name)
+		}
+		if file.Name != composeEntry {
+			continue
+		}
+		opened, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		zipped, err := io.ReadAll(opened)
+		if err != nil || string(zipped) != reviewed {
+			t.Fatalf("the zipped compose.yaml differs from the reviewed one: %v", err)
+		}
+	}
+	if entries[composeEntry] != 1 || entries["site/config/nginx.conf"] != 1 {
+		t.Fatalf("zip entries %v", entries)
+	}
+	response, script := harness.do(http.MethodPost, "/projects/site/shell", url.Values{}, shellHeaders)
+	status(t, response, http.StatusOK, script)
+	asWritten := "printf '%s' '" + strings.ReplaceAll(reviewed, "'", `'\''`) + "'" + writesCompose
+	if strings.Count(script, asWritten) != 1 || strings.Count(script, writesCompose) != 1 {
+		t.Fatalf("the shell commands do not write the reviewed compose.yaml once:\n%s", script)
+	}
+	target := filepath.Join(harness.root, "saved")
+	saveForm := url.Values{"folder": {"site"}, "location": {locationCustom}, "custom": {target}}
+	response, page = harness.post("/projects/site/save", saveForm)
+	status(t, response, http.StatusOK, page)
+	saved, err := os.ReadFile(filepath.Join(target, "site", export.ComposeName))
+	if err != nil || string(saved) != reviewed {
+		t.Fatalf("the saved compose.yaml differs from the reviewed one: %v", err)
+	}
+
+	crafted := stored.Generation
+	crafted.Files = map[string][]byte{export.ComposeName: []byte("services: {}\n"), "config/nginx.conf": []byte("events {}\n")}
+	if _, err := opened.Store.AddGeneration(ctx, crafted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if latest, err := pipeline.Load(ctx, opened, "site"); err != nil || len(latest.Generation.Files) != len(crafted.Files) {
+		t.Fatalf("the crafted version is not the current one: %v", err)
+	}
+	response, archive = harness.post("/projects/site/download", nil)
+	if _, err := zip.NewReader(bytes.NewReader([]byte(archive)), int64(len(archive))); response.StatusCode == http.StatusOK || err == nil {
+		t.Fatalf("the download answered %d with an archive", response.StatusCode)
+	}
+	response, script = harness.do(http.MethodPost, "/projects/site/shell", url.Values{}, shellHeaders)
+	if response.StatusCode == http.StatusOK || strings.Contains(script, writesCompose) {
+		t.Fatalf("the shell commands answered %d:\n%s", response.StatusCode, script)
+	}
+	refused := filepath.Join(harness.root, "refused")
+	response, _ = harness.post("/projects/site/save", url.Values{"folder": {"site"}, "location": {locationCustom}, "custom": {refused}})
+	if _, err := os.Stat(filepath.Join(refused, "site")); response.StatusCode == http.StatusOK || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the save answered %d and left a folder: %v", response.StatusCode, err)
 	}
 }
 

@@ -83,3 +83,14 @@ var (
 		SourceCode, SourceHelm, SourceCIWorkflow, SourceCatalogue, SourceModel, SourceUser, SourceDefault,
 	}
 )
+
+// The places one mount's data can live; a mount that names none follows
+// the project's storage style.
+const (
+	MountNamed    = "named"
+	MountFolder   = "folder"
+	MountHostPath = "host_path"
+)
+
+// MountStorages are the values Volume.Storage takes besides empty.
+var MountStorages = []string{MountNamed, MountFolder, MountHostPath}

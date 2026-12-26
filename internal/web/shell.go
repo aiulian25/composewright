@@ -1,7 +1,7 @@
 package web
 
 import (
-	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/aiulian25/composewright/internal/config"
 	"github.com/aiulian25/composewright/internal/netguard"
+	"github.com/aiulian25/composewright/internal/pipeline"
 	"github.com/aiulian25/composewright/internal/store"
 )
 
@@ -59,11 +60,14 @@ type StatusBar struct {
 	Docker     string
 	DockerTone string
 	DockerFix  string
-	Sandbox    string
-	Engine     string
-	Egress     string
-	DataDir    string
-	Version    string
+	// DockerChecked says how long ago Docker was last checked: pages show
+	// the last known state instead of waiting for a check.
+	DockerChecked string
+	Sandbox       string
+	Engine        string
+	Egress        string
+	DataDir       string
+	Version       string
 }
 
 var (
@@ -136,14 +140,21 @@ func (server *Server) engineMenu() EngineMenu {
 	return EngineMenu{Label: engineLabels[current], Options: server.engineOptions(current)}
 }
 
-func (server *Server) statusBar(ctx context.Context) StatusBar {
+func (server *Server) statusBar() StatusBar {
 	configuration := server.config()
-	docker := server.status.docker(ctx)
+	docker, age := server.status.docker()
+	checked := ""
+	if docker.Text != dockerChecking {
+		checked = fmt.Sprintf(checkedAgo, age.Round(agePrecision))
+	}
 	sandbox := "Sandbox idle"
 	if project, busy := server.jobs.validating(); busy {
 		sandbox = "Sandbox: " + project + " running"
 	}
-	return StatusBar{Docker: docker.Text, DockerTone: docker.Tone, DockerFix: docker.Fix, Sandbox: sandbox, Engine: "Engine: " + engineLabels[configuration.LLM.Engine],
+	if waiting := server.jobs.lanes.Waiting(pipeline.ClassSandbox); waiting > 0 {
+		sandbox += fmt.Sprintf(sandboxWaiting, waiting)
+	}
+	return StatusBar{Docker: docker.Text, DockerTone: docker.Tone, DockerFix: docker.Fix, DockerChecked: checked, Sandbox: sandbox, Engine: "Engine: " + engineLabels[configuration.LLM.Engine],
 		Egress: "Egress: " + strings.Join(egressHosts(configuration, server.options.Version), hostsJoiner), DataDir: homeRelative(server.paths().DataDir),
 		Version: server.options.Version}
 }

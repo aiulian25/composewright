@@ -1,5 +1,23 @@
 {
   "files": [
+    ".github/workflows/cache-prune.yml",
+    ".github/workflows/cache-seeder.yml",
+    ".github/workflows/cron-licenses.yml",
+    ".github/workflows/cron-renovate.yml",
+    ".github/workflows/cron-translations.yml",
+    ".github/workflows/files-changed.yml",
+    ".github/workflows/giteabot-backport.yml",
+    ".github/workflows/giteabot-review.yml",
+    ".github/workflows/giteabot.yml",
+    ".github/workflows/pull-compliance.yml",
+    ".github/workflows/pull-db-tests.yml",
+    ".github/workflows/pull-docker-dryrun.yml",
+    ".github/workflows/pull-e2e-tests.yml",
+    ".github/workflows/pull-labeler.yml",
+    ".github/workflows/release-create-tag.yml",
+    ".github/workflows/release-nightly-snapcraft.yml",
+    ".github/workflows/release-nightly.yml",
+    ".github/workflows/release-tag-version.yml",
     ".golangci.yml",
     ".markdownlint.yaml",
     ".spectral.yaml",
@@ -1203,6 +1221,30 @@
   ],
   "images": [
     {
+      "reference": "ghcr.io/go-gitea/gitea",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/release-nightly.yml",
+        "line": 95
+      }
+    },
+    {
+      "reference": "ghcr.io/go-gitea/gitea:buildcache-rootful",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/release-nightly.yml",
+        "line": 132
+      }
+    },
+    {
+      "reference": "ghcr.io/go-gitea/gitea:buildcache-rootless",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/release-nightly.yml",
+        "line": 143
+      }
+    },
+    {
       "reference": "mysql:latest",
       "kind": "readme",
       "location": {
@@ -1390,21 +1432,21 @@
   },
   "file_mentions": [
     {
-      "text": "release-nightly.yml",
+      "text": "//github.com/go-gitea/gitea/actions/workflows/release-nightly.yml",
       "location": {
         "file": "README.md",
         "line": 3
       }
     },
     {
-      "text": "release-nightly.yml",
+      "text": "//github.com/go-gitea/gitea/actions/workflows/release-nightly.yml",
       "location": {
         "file": "README.md",
         "line": 3
       }
     },
     {
-      "text": "giteabot.yml",
+      "text": "//github.com/go-gitea/gitea/blob/main/.github/workflows/giteabot.yml",
       "location": {
         "file": "docs/community-governance.md",
         "line": 81
@@ -1425,21 +1467,21 @@
       }
     },
     {
-      "text": "pull-db-tests.yml",
+      "text": "./.github/workflows/pull-db-tests.yml",
       "location": {
         "file": "docs/testing.md",
         "line": 104
       }
     },
     {
-      "text": "pull-db-tests.yml",
+      "text": "./.github/workflows/pull-db-tests.yml",
       "location": {
         "file": "docs/testing.md",
         "line": 110
       }
     },
     {
-      "text": "pull-db-tests.yml",
+      "text": "./.github/workflows/pull-db-tests.yml",
       "location": {
         "file": "docs/testing.md",
         "line": 111

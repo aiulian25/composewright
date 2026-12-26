@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -74,6 +75,8 @@ const (
 	// composeFileField holds the upstream compose file chosen on the
 	// Review page.
 	composeFileField = "compose_file"
+	// appServiceField holds the main service chosen on the Review page.
+	appServiceField = "app_service"
 	// memoryLimitField is a finding's "Use 1GiB" button: service=limit.
 	memoryLimitField     = "memory_limit"
 	memoryLimitSeparator = "="
@@ -187,6 +190,10 @@ type generationRequest struct {
 	env       string
 	files     []*multipart.FileHeader
 	filesOnly bool
+	// composeFile and appDirectory are the deployment chosen after a run
+	// asked which one is meant.
+	composeFile  string
+	appDirectory string
 }
 
 func (ask generationRequest) given() bool {
@@ -204,6 +211,9 @@ func (ask generationRequest) problem() string {
 		return "A project name uses lowercase letters, digits, - and _ and starts with a letter or digit."
 	case len(ask.files) > maxUploadFiles:
 		return fmt.Sprintf("At most %d files at a time.", maxUploadFiles)
+	}
+	if _, _, err := fetch.Normalize(ask.source); err != nil {
+		return capitalised(err.Error()) + "."
 	}
 	if problem := duplicateIntakeFiles(ask.files, ask.compose, ask.env); problem != "" {
 		return problem
@@ -294,13 +304,27 @@ func (server *Server) launch(writer http.ResponseWriter, request *http.Request, 
 			source = filepath.Join(uploads, title)
 		}
 	}
-	options := pipeline.Options{Source: source, Ref: ask.ref, Name: ask.name, Engine: ask.engine, Uploaded: ask.given()}
+	// Files someone gave are kept only for their run, so a run of them
+	// cannot stop to ask and start again.
+	options := pipeline.Options{Source: source, Ref: ask.ref, Name: ask.name, Engine: ask.engine, Uploaded: ask.given(),
+		ComposeFile: ask.composeFile, SourceRoot: ask.appDirectory, AskDeployment: !ask.given()}
 	username, filesOnly := current.user.Username, ask.filesOnly
 	started, err := server.jobs.start(jobGenerate, title, ask.name, func(ctx context.Context, running *job) (string, *pipeline.Result, error) {
 		if uploads != "" {
 			defer server.removeUploads(uploads)
 		}
-		return server.generate(ctx, running, username, options, filesOnly)
+		next, result, err := server.generate(ctx, running, username, options, filesOnly)
+		var choice *pipeline.DeploymentChoice
+		var ambiguous *fetch.AmbiguousRef
+		switch {
+		case errors.As(err, &choice):
+			running.choose(&deploymentChoice{discovery: choice.Discovery, ask: ask})
+			return deploymentURL(running.ID), nil, nil
+		case errors.As(err, &ambiguous):
+			running.chooseReading(&linkReadings{choices: ambiguous.Choices, ask: ask})
+			return readingsURL(running.ID), nil, nil
+		}
+		return next, result, err
 	})
 	if err != nil {
 		if uploads != "" {
@@ -338,7 +362,9 @@ func (server *Server) generate(ctx context.Context, running *job, username strin
 // connect builds a run's dependencies acting as username, so its audit
 // entries name the person who started it.
 func (server *Server) connect(ctx context.Context, username, engine string, validate bool) (pipeline.Connection, error) {
-	return server.options.Connect(ctx, server.pipelineSetup(username, engine, validate))
+	connection, err := server.options.Connect(ctx, server.pipelineSetup(username, engine, validate))
+	connection.Dependencies.Lanes = server.jobs.lanes
+	return connection, err
 }
 
 func (server *Server) pipelineSetup(username, engine string, validate bool) pipeline.Setup {
@@ -491,11 +517,10 @@ func (server *Server) validatePage(writer http.ResponseWriter, request *http.Req
 	if err != nil {
 		return err
 	}
-	generations, err := server.workspace().Store.Generations(ctx, stored.Project.ID)
+	tested, verdict, found, err := server.testedRun(ctx, stored.Project.ID, request.URL.Query().Get(generationQuery))
 	if err != nil {
 		return err
 	}
-	tested, verdict, found := testedRun(generations, request.URL.Query().Get(generationQuery))
 	if !found {
 		return redirect(writer, request, projectURL(stored.Project.Name, pageReview))
 	}
@@ -629,7 +654,11 @@ type validateView struct {
 	Services []stateView
 	Lines    []lineView
 	Events   string
+	// Queued is a run waiting for a sandbox other runs hold.
+	Queued bool
 }
+
+const queuedDetail = ". It starts by itself; Cancel takes it out of the line."
 
 func (server *Server) validateView(snapshot snapshot) validateView {
 	view := validateView{Job: snapshot, Tone: toneInfo, Project: snapshot.Project, Running: !snapshot.Finished, Lines: lineViews(snapshot.Lines),
@@ -640,6 +669,8 @@ func (server *Server) validateView(snapshot snapshot) validateView {
 		view.Runtime, view.Withheld, view.Unproven = sandbox.Runtime(verdict.Sandbox.Tier), verdict.Withheld, verdict.Unproven
 	}
 	switch {
+	case view.Running && snapshot.Steps[pipeline.StepValidate].State == pipeline.StateQueued:
+		view.Queued, view.Title, view.Detail = true, "Waiting to test "+snapshot.Project, snapshot.Steps[pipeline.StepValidate].Note+queuedDetail
 	case view.Running:
 		view.Attempt, view.Steps = snapshot.Steps[pipeline.StepValidate].Note, startingRun
 		view.Title = "Starting " + snapshot.Project + " in a throw-away sandbox…"
@@ -773,14 +804,17 @@ type reviewView struct {
 	// Variants are the upstream compose files to build the plan from, the
 	// one it was built from selected; none when upstream ships one.
 	Variants []option
+	// Mounts are the plan's mounts, each with where its data lives.
+	Mounts []mountRow
+	// MainServices are the services that could be the app, the one the
+	// plan treats as it selected; none when only one could be.
+	MainServices []option
+	// MainReason is why the plan's main service was chosen.
+	MainReason string
 }
 
 func (server *Server) reviewView(ctx context.Context, stored *pipeline.Stored, revealed bool) (reviewView, error) {
-	generations, err := server.workspace().Store.Generations(ctx, stored.Project.ID)
-	if err != nil {
-		return reviewView{}, err
-	}
-	observed, err := pipeline.Observed(ctx, stored, generations)
+	observed, err := pipeline.Observed(ctx, stored, server.workspace().Store)
 	if err != nil {
 		return reviewView{}, err
 	}
@@ -792,13 +826,15 @@ func (server *Server) reviewView(ctx context.Context, stored *pipeline.Stored, r
 	mode, networks := render.Exposure(profile, stored.Options.ExposeVia, stored.Options.Networks)
 	derivedHost := render.Options{Profile: profile, Networks: networks}.PublicAddress(plan.App.Name)
 	view := reviewView{Project: stored.Project, Base: stored.Generation.ID, Source: sourceText(storedSource(stored)), Confidence: plan.Confidence,
-		Engine: engineText(stored.Generation), Blocked: report.Blocked(), Denied: report.Count(policy.Deny), Needed: report.Count(policy.Need),
+		Engine: engineText(stored.Generation.Engine, stored.Generation.Model), Blocked: report.Blocked(), Denied: report.Count(policy.Deny), Needed: report.Count(policy.Need),
 		Warnings: report.Count(policy.Warn), Expose: portOptions(mode), Networks: networkOptions(profile, networks),
 		PublicHost: stored.Options.PublicHost, DerivedHost: derivedHost, BlankHint: blankHostHint(derivedHost, mode),
 		Storage: server.storageOptions(stored.Options.Storage), Env: envRows(plan, stored.Values, revealed), Optional: render.OptionalSettings(plan),
 		Needs: needViews(plan, report, stored.Options.AllowNeeds), Findings: findingViews(report, stored.Generation.ComposeYAML), Registries: stored.Options.AllowRegistries,
 		Benign: stored.Options.BenignLogPatterns, OptionalServices: optionalServiceOptions(plan, stored.Rereadable()), ReadOnly: !stored.Rereadable(),
-		Variants:    variantOptions(stored),
+		Variants:     variantOptions(stored),
+		MainServices: mainServiceOptions(stored), MainReason: rules.AppReason(plan),
+		Mounts:      mountRows(plan),
 		TrustOffers: trustOffers(plan, report, configuration.Registries.Allow), Revealed: revealed, Suspicious: plan.SuspiciousInstructions}
 	for _, note := range plan.PostInstallNotes {
 		view.Notes = append(view.Notes, noteView{Text: note, Suspicious: repeatsSuspicious(note, plan.SuspiciousInstructions)})
@@ -826,10 +862,11 @@ func (server *Server) reviewView(ctx context.Context, stored *pipeline.Stored, r
 	view.EnvLines = plainLines(server.envText(stored, revealed), languageEnv)
 	view.DeployLines = plainLines(stored.Generation.DeployMD, languageMarkdown)
 	view.ConfigFiles = configPanes(stored)
-	if tested, verdict, found := testedRun(generations, ""); found && !verdict.Passed() {
+	tested, verdict, found, err := server.testedRun(ctx, stored.Project.ID, "")
+	if found && !verdict.Passed() {
 		view.LastFailure, view.ChangedSince = failureText(verdict), tested.ID != stored.Generation.ID
 	}
-	return view, nil
+	return view, err
 }
 
 // noteView is a note for deployment; Suspicious says it repeats a line
@@ -887,11 +924,11 @@ func storedSource(stored *pipeline.Stored) *fetch.Source {
 	return &fetch.Source{URL: stored.Project.SourceURL, Ref: stored.Project.SourceRef, Commit: stored.Project.SourceCommit}
 }
 
-func engineText(generation store.Generation) string {
-	if generation.Model == "" {
-		return generation.Engine
+func engineText(engine, model string) string {
+	if model == "" {
+		return engine
 	}
-	return generation.Engine + " · " + generation.Model
+	return engine + " · " + model
 }
 
 // portOptions are the ways the app's ports can be published.
@@ -1147,8 +1184,9 @@ func (server *Server) review(writer http.ResponseWriter, request *http.Request, 
 		return server.reviewProblem(writer, request, current, name, fmt.Errorf(trustAlwaysProblem, alwaysPattern, err))
 	}
 	variant, variantSwitched := variantSwitch(request.PostForm, stored)
-	if switched || variantSwitched {
-		return server.regenerate(writer, request, current, name, enabled, variant)
+	mainService, mainSwitched := mainServiceSwitch(request.PostForm, stored)
+	if switched || variantSwitched || mainSwitched {
+		return server.regenerate(writer, request, current, name, enabled, variant, mainService)
 	}
 	switch action {
 	case actionValidate:
@@ -1213,7 +1251,7 @@ func problemText(problem error) string {
 // version was made, with the optional services enabled switched on, from
 // the compose file composeFile when one is named. It runs as a job, as the
 // New page's do, and lands on the Review.
-func (server *Server) regenerate(writer http.ResponseWriter, request *http.Request, current *visit, name string, enabled []string, composeFile string) error {
+func (server *Server) regenerate(writer http.ResponseWriter, request *http.Request, current *visit, name string, enabled []string, composeFile, mainService string) error {
 	stored, err := pipeline.Load(request.Context(), server.workspace(), name)
 	if err != nil {
 		return err
@@ -1222,6 +1260,7 @@ func (server *Server) regenerate(writer http.ResponseWriter, request *http.Reque
 	if err != nil {
 		return server.reviewProblem(writer, request, current, name, err)
 	}
+	options.AppService = cmp.Or(mainService, options.AppService)
 	username := current.user.Username
 	started, err := server.jobs.start(jobGenerate, stored.Project.SourceURL, stored.Project.Name, func(ctx context.Context, running *job) (string, *pipeline.Result, error) {
 		return server.generate(ctx, running, username, options, false)
@@ -1281,6 +1320,7 @@ func revisionFrom(form url.Values, stored *pipeline.Stored) pipeline.Revision {
 	if service, limit, found := strings.Cut(form.Get(memoryLimitField), memoryLimitSeparator); found {
 		revision.MemoryLimits = map[string]string{service: limit}
 	}
+	revision.Mounts = mountChoices(form, stored.Plan)
 	return revision
 }
 
@@ -1289,7 +1329,7 @@ func revisionFrom(form url.Values, stored *pipeline.Stored) pipeline.Revision {
 func changed(revision pipeline.Revision, stored *pipeline.Stored, profile config.Profile) bool {
 	options := stored.Options
 	mode, networks := render.Exposure(profile, options.ExposeVia, options.Networks)
-	edits := len(revision.Values) + len(revision.Secrets) + len(revision.Regenerate) + len(revision.Add) + len(revision.MemoryLimits) + len(revision.Ports)
+	edits := len(revision.Values) + len(revision.Secrets) + len(revision.Regenerate) + len(revision.Add) + len(revision.MemoryLimits) + len(revision.Ports) + len(revision.Mounts)
 	return edits > 0 || revision.ExposeVia != mode || !sameSet(revision.Networks, networks) || revision.PublicHost != options.PublicHost ||
 		revision.Storage != options.Storage ||
 		!sameSet(revision.AllowNeeds, options.AllowNeeds) || !sameSet(revision.AllowRegistries, options.AllowRegistries)
@@ -1313,6 +1353,18 @@ func optionalSwitch(form url.Values, stored *pipeline.Stored) (enabled []string,
 func variantSwitch(form url.Values, stored *pipeline.Stored) (string, bool) {
 	chosen := form.Get(composeFileField)
 	if !stored.CanBuildFrom(chosen) {
+		return "", false
+	}
+	return chosen, true
+}
+
+// mainServiceSwitch is the main service the form chose, when it is another
+// of the services that could be the app and the project can be generated
+// again.
+func mainServiceSwitch(form url.Values, stored *pipeline.Stored) (string, bool) {
+	chosen := form.Get(appServiceField)
+	offered := slices.ContainsFunc(mainServiceOptions(stored), func(offer option) bool { return offer.Value == chosen && !offer.Selected && !offer.Disabled })
+	if !offered {
 		return "", false
 	}
 	return chosen, true

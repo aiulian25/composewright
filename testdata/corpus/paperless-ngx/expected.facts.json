@@ -2,6 +2,21 @@
   "files": [
     ".codecov.yml",
     ".env",
+    ".github/workflows/ci-backend.yml",
+    ".github/workflows/ci-docker.yml",
+    ".github/workflows/ci-docs.yml",
+    ".github/workflows/ci-frontend.yml",
+    ".github/workflows/ci-lint.yml",
+    ".github/workflows/ci-release.yml",
+    ".github/workflows/ci-static-analysis.yml",
+    ".github/workflows/cleanup-tags.yml",
+    ".github/workflows/codeql-analysis.yml",
+    ".github/workflows/crowdin.yml",
+    ".github/workflows/issue-bot.yml",
+    ".github/workflows/pr-bot.yml",
+    ".github/workflows/project-actions.yml",
+    ".github/workflows/repo-maintenance.yml",
+    ".github/workflows/translate-strings.yml",
     ".hadolint.yml",
     ".pre-commit-config.yaml",
     "Dockerfile",
@@ -4738,6 +4753,22 @@
   ],
   "images": [
     {
+      "reference": "docker.io/paperlessngx/paperless-ngx",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/ci-docker.yml",
+        "line": 245
+      }
+    },
+    {
+      "reference": "quay.io/paperlessngx/paperless-ngx",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/ci-docker.yml",
+        "line": 256
+      }
+    },
+    {
       "reference": "docker.io/gotenberg/gotenberg:8.37",
       "kind": "compose",
       "location": {
@@ -4928,7 +4959,7 @@
       }
     },
     {
-      "text": "docker-compose.sqlite-tika.yml",
+      "text": "//github.com/paperless-ngx/paperless-ngx/blob/main/docker/compose/docker-compose.sqlite-tika.yml",
       "location": {
         "file": "docs/configuration.md",
         "line": 316

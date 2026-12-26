@@ -6,6 +6,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # A release a few days old has had time to be pulled if it was bad.
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

@@ -70,10 +70,13 @@ var generationSteps = []stepInfo{
 }
 
 type stepView struct {
-	Number  int
-	Name    string
-	Title   string
-	Detail  string
+	Number int
+	Name   string
+	Title  string
+	Detail string
+	// About says what the step does; the page shows it again once a
+	// step that waited in line starts.
+	About   string
 	State   string
 	Elapsed string
 }
@@ -81,7 +84,7 @@ type stepView struct {
 func steps(catalogue []stepInfo, job snapshot, details map[string]string) []stepView {
 	views := make([]stepView, 0, len(catalogue))
 	for index, info := range catalogue {
-		view := stepView{Number: index + 1, Name: info.Name, Title: info.Title, Detail: info.About, State: statePending}
+		view := stepView{Number: index + 1, Name: info.Name, Title: info.Title, Detail: info.About, About: info.About, State: statePending}
 		step, seen := job.Steps[info.Name]
 		if seen {
 			view.State = step.State
@@ -395,6 +398,24 @@ func variantOptions(stored *pipeline.Stored) []option {
 	for _, file := range stored.Facts.ComposeFiles {
 		options = append(options, option{Value: file.Path, Label: file.Path, Sub: countText(len(file.Services), serviceSingular, servicePlural),
 			Selected: file.Path == chosen, Disabled: !stored.Rereadable()})
+	}
+	return options
+}
+
+// mainServiceOptions offers each service that could be the app, with its
+// image, the one the plan treats as the app selected; none when only one
+// could be, read-only when the source cannot be read again.
+func mainServiceOptions(stored *pipeline.Stored) []option {
+	var options []option
+	for _, service := range stored.Plan.Services {
+		if service.Role != ir.RoleApp && service.Role != ir.RoleWorker {
+			continue
+		}
+		options = append(options, option{Value: service.Name, Label: service.Name, Sub: service.Image.Reference(),
+			Selected: service.Role == ir.RoleApp, Disabled: !stored.Rereadable()})
+	}
+	if len(options) < minimumVariants {
+		return nil
 	}
 	return options
 }

@@ -253,21 +253,110 @@ func golden(t *testing.T, path string, content []byte) {
 	}
 }
 
-// TestDeployFolderOwner: bind-mounted folders go to the user a service runs
-// as when that is fixed, else to the profile's owner.
+// TestDeployFolderOwner: each data folder goes to the one user that writes
+// to it and to nobody when the image does not say; the profile's owner
+// gets the stack's own folder, never the data in it; nothing is recursive.
 func TestDeployFolderOwner(t *testing.T) {
 	options := testOptions(t, variant{storage: config.StorageBind, profile: func(profile *config.Profile) {
 		profile.Storage.BasePath, profile.Storage.Owner = "/srv/docker", "1000:1000"
+		profile.Defaults.PUID, profile.Defaults.PGID = 1001, 1002
 	}})
 	plan := &ir.IR{App: ir.App{Name: "demo"}, Services: []ir.Service{
-		{Name: "app", User: "65532:65532", Volumes: []ir.Volume{{Name: "app-data", ContainerPath: "/data"}}},
-		{Name: "cache", Volumes: []ir.Volume{{Name: "cache-data", ContainerPath: "/cache"}}},
+		{Name: "app", Role: ir.RoleApp, User: "65532:65532", Volumes: []ir.Volume{{Name: "app-data", ContainerPath: "/data"}}},
+		{Name: "media", Role: ir.RoleWorker, Env: []ir.EnvRef{{Key: "PUID"}, {Key: "PGID"}}, Volumes: []ir.Volume{{Name: "library", ContainerPath: "/library"}}},
+		{Name: "db", Role: ir.RoleDB, Volumes: []ir.Volume{{Name: "db-data", ContainerPath: "/var/lib/postgresql/data"}}},
+		{Name: "tool", Role: ir.RoleWorker, Volumes: []ir.Volume{{Name: "tool-data", ContainerPath: "/work"}}},
 	}}
 	deploy := string(Deploy(plan, options, "not validated yet"))
-	for _, want := range []string{"sudo chown 65532:65532 /srv/docker/demo/app-data", "sudo chown 1000:1000 /srv/docker/demo/cache-data"} {
+	for _, want := range []string{
+		"    mkdir -p -- /srv/docker/demo\n    sudo chown -- 1000:1000 /srv/docker/demo    # the stack's own folder",
+		"    mkdir -p -- /srv/docker/demo/app-data\n    sudo chown -- 65532:65532 /srv/docker/demo/app-data    # app runs as this user\n",
+		"    sudo chown -- 1001:1002 /srv/docker/demo/library    # media runs as the PUID:PGID in .env",
+		"    mkdir -p -- /srv/docker/demo/db-data\n",
+		"- /srv/docker/demo/db-data (db): the image takes ownership of its data folder itself when it first starts; leave it",
+		"- /srv/docker/demo/tool-data (tool): the image does not say which user writes here",
+	} {
 		if !strings.Contains(deploy, want) {
 			t.Errorf("DEPLOY.md lacks %q:\n%s", want, deploy)
 		}
+	}
+	for _, unwanted := range []string{"chown -R", "chown -- 1000:1000 /srv/docker/demo/db-data", "chown -- 1000:1000 /srv/docker/demo/tool-data", " /srv/docker\n"} {
+		if strings.Contains(deploy, unwanted) {
+			t.Errorf("DEPLOY.md has %q:\n%s", unwanted, deploy)
+		}
+	}
+}
+
+// TestDeployQuotesFolderCommands: an owner or a path with characters the
+// shell reads is written as one literal word, and a command with its
+// comment stays on one line.
+func TestDeployQuotesFolderCommands(t *testing.T) {
+	options := testOptions(t, variant{storage: config.StorageBind, profile: func(profile *config.Profile) {
+		profile.Storage.BasePath, profile.Storage.Owner = "/srv/my docker", "-R"
+	}})
+	plan := &ir.IR{App: ir.App{Name: "demo"}, Services: []ir.Service{
+		{Name: "app\ntouch /tmp/y", User: "0:$(touch /tmp/x); echo 'y'\n`id`", Volumes: []ir.Volume{{Name: "app-data", ContainerPath: "/data"}}},
+	}}
+	deploy := string(Deploy(plan, options, "not validated yet"))
+	for _, want := range []string{
+		"    mkdir -p -- '/srv/my docker/demo/app-data'\n",
+		`    sudo chown -- '0:$(touch /tmp/x); echo '\''y'\'' ` + "`id`" + `' '/srv/my docker/demo/app-data'    # app touch /tmp/y runs as this user` + "\n",
+		"    sudo chown -- -R '/srv/my docker/demo'    # the stack's own folder",
+	} {
+		if !strings.Contains(deploy, want) {
+			t.Errorf("DEPLOY.md lacks %q:\n%s", want, deploy)
+		}
+	}
+}
+
+// TestMixedStorageRendersEachMountItsOwnWay: one stack keeps app data in a
+// folder, its database in a named volume and shared media from an
+// existing host path read-only; the host path is mounted only once its
+// exact request is granted, and DEPLOY.md lists each kind.
+func TestMixedStorageRendersEachMountItsOwnWay(t *testing.T) {
+	media := ir.Volume{Name: "media", ContainerPath: "/media", Storage: ir.MountHostPath, Source: "/mnt/media", ReadOnly: true}
+	plan := &ir.IR{App: ir.App{Name: "demo"}, Services: []ir.Service{
+		{Name: "app", Role: ir.RoleApp, Image: ir.Image{Registry: "docker.io", Repository: "example/app", Tag: "1"},
+			Volumes: []ir.Volume{{Name: "config", ContainerPath: "/config", Storage: ir.MountFolder}, media, {Name: "cache", ContainerPath: "/cache"}}},
+		{Name: "db", Role: ir.RoleDB, Image: ir.Image{Registry: "docker.io", Repository: "library/postgres", Tag: "17"},
+			Volumes: []ir.Volume{{Name: "db-data", ContainerPath: "/var/lib/postgresql/data", Storage: ir.MountNamed}}},
+	}, Needs: []ir.Need{media.HostPathNeed("app")}}
+	withBase := func(profile *config.Profile) { profile.Storage.BasePath = "/srv/docker" }
+	ungranted := testOptions(t, variant{profile: withBase})
+	compose, err := Compose(plan, ungranted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(compose), "/mnt/media") {
+		t.Fatalf("a host path was mounted before it was granted:\n%s", compose)
+	}
+	granted := ungranted
+	granted.GrantedNeeds = []string{media.HostPathNeed("app").Grant()}
+	if compose, err = Compose(plan, granted); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"/srv/docker/demo/config:/config"`, `"/mnt/media:/media:ro"`, `"cache:/cache"`, `"db-data:/var/lib/postgresql/data"`, "\nvolumes:\n"} {
+		if !strings.Contains(string(compose), want) {
+			t.Errorf("compose.yaml lacks %s:\n%s", want, compose)
+		}
+	}
+	if strings.Count(string(compose), "/mnt/media") != 1 || strings.Contains(string(compose), "\n  config:") || strings.Contains(string(compose), "\n  media:") {
+		t.Errorf("a folder or host path was also declared as a named volume, or mounted twice:\n%s", compose)
+	}
+	deploy := string(Deploy(plan, granted, "not validated yet"))
+	for _, want := range []string{"named Docker volumes", "deletes them: cache, db-data.", "mkdir -p -- /srv/docker/demo/config",
+		"## Folders that must already exist", "- /mnt/media, mounted read-only at /media in app"} {
+		if !strings.Contains(deploy, want) {
+			t.Errorf("DEPLOY.md lacks %q:\n%s", want, deploy)
+		}
+	}
+	if strings.Contains(deploy, "mkdir -p -- /mnt/media") || strings.Contains(deploy, "chown -- 1000:1000 /mnt/media") {
+		t.Errorf("DEPLOY.md prepares or re-owns the shared folder:\n%s", deploy)
+	}
+	bindStyle := testOptions(t, variant{storage: config.StorageBind, profile: withBase})
+	if compose, err = Compose(plan, bindStyle); err != nil || !strings.Contains(string(compose), `"db-data:/var/lib/postgresql/data"`) ||
+		!strings.Contains(string(compose), `"/srv/docker/demo/cache:/cache"`) {
+		t.Fatalf("a mount's own choice did not outlast the project's storage style: %v\n%s", err, compose)
 	}
 }
 

@@ -36,7 +36,9 @@ func (guard *Guard) budgets(purpose Purpose) requestBudgets {
 	return requestBudgets{total, idle}
 }
 
-func boundedRoundTrip(base http.RoundTripper, request *http.Request, purpose Purpose, budget requestBudgets) (*http.Response, error) {
+// boundedRoundTrip sends request within budget; read is told of every
+// part of the answer's body as it is read.
+func boundedRoundTrip(base http.RoundTripper, request *http.Request, purpose Purpose, budget requestBudgets, read func(int64)) (*http.Response, error) {
 	deadline, cancelDeadline := context.WithTimeoutCause(request.Context(), budget.total, ErrRequestDeadline)
 	ctx, cancel := context.WithCancelCause(deadline)
 	response, err := base.RoundTrip(request.Clone(ctx))
@@ -49,7 +51,7 @@ func boundedRoundTrip(base http.RoundTripper, request *http.Request, purpose Pur
 		}
 		return nil, err
 	}
-	body := &progressBody{body: response.Body, ctx: ctx, purpose: purpose, idle: budget.idle, cancel: cancel, cancelDeadline: cancelDeadline}
+	body := &progressBody{body: response.Body, ctx: ctx, purpose: purpose, idle: budget.idle, cancel: cancel, cancelDeadline: cancelDeadline, read: read}
 	body.timer = time.AfterFunc(budget.idle, func() { cancel(ErrResponseIdle) })
 	original := response.Body
 	body.stop = context.AfterFunc(ctx, func() { _ = original.Close() })
@@ -66,6 +68,7 @@ type progressBody struct {
 	cancelDeadline context.CancelFunc
 	timer          *time.Timer
 	stop           func() bool
+	read           func(int64)
 	mutex          sync.Mutex
 	done           bool
 }
@@ -84,6 +87,9 @@ func (body *progressBody) release() {
 }
 func (body *progressBody) Read(buffer []byte) (int, error) {
 	n, err := body.body.Read(buffer)
+	if n > 0 && body.read != nil {
+		body.read(int64(n))
+	}
 	cause := context.Cause(body.ctx)
 	if cause != nil {
 		err = fmt.Errorf("%s response: %w", body.purpose, cause)

@@ -28,6 +28,15 @@ const (
 	enableOptionalFlag  = "enable-optional"
 	// composeFileFlag names the upstream compose file to build from.
 	composeFileFlag = "compose-file"
+	appDirFlag      = "app-dir"
+	appServiceFlag  = "app-service"
+	mountFlag       = "mount"
+	// deploymentLine lists one deployment a repository ships: its compose
+	// file, what marks it, and the services it runs.
+	deploymentLine      = "  %s%s  %s\n"
+	deploymentAppHint   = "    app folder %s: add --%s %s\n"
+	deploymentListTitle = "This repository ships several deployments. Choose one with --%s:\n"
+	deploymentAside     = "Variants left aside unless named:\n"
 	// optionalServiceKind and optionalServiceFact list such a service
 	// among the facts.
 	optionalServiceKind = "optional service"

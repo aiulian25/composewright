@@ -75,6 +75,12 @@ type Options struct {
 	// Habits reads how the Docker host's apps are set up, for a new
 	// install to follow; nil leaves the profile as it is.
 	Habits HabitsLookup
+	// Convention reads how the stacks on the Docker host are set up, for
+	// the profile to follow when a person asks.
+	Convention ConventionLookup
+	// HostCheck asks the Docker host about a stack's networks and a
+	// running stack of its name, when a person asks before saving.
+	HostCheck HostCheckLookup
 	// Sweep removes what interrupted sandbox runs left on the Docker host;
 	// nil never sweeps.
 	Sweep  SandboxSweep
@@ -146,6 +152,9 @@ func New(options Options) (*Server, error) {
 		server.jobs.timeout = options.Loaded.Config.Network.JobTimeout
 	}
 	server.status = newStatusCache(server)
+	// Docker is asked once now, behind the start, so the first page
+	// already has an answer.
+	server.status.docker()
 	server.catalogue.Store(options.Workspace.Catalogue)
 	server.routes()
 	server.sweepUploads()
@@ -192,6 +201,10 @@ func (server *Server) routes() {
 	mux.HandleFunc("GET /jobs/{id}", server.authed(server.jobPage))
 	mux.HandleFunc("GET /jobs/{id}/events", server.authed(server.jobEvents))
 	mux.HandleFunc("POST /jobs/{id}/cancel", server.authed(server.cancelJob))
+	mux.HandleFunc("GET /jobs/{id}/deployment", server.authed(server.deploymentPage))
+	mux.HandleFunc("POST /jobs/{id}/deployment", server.authed(server.chooseDeployment))
+	mux.HandleFunc("GET /jobs/{id}/readings", server.authed(server.readingsPage))
+	mux.HandleFunc("POST /jobs/{id}/readings", server.authed(server.chooseReading))
 	mux.HandleFunc("GET /projects/{name}", server.authed(server.projectPage))
 	mux.HandleFunc("POST /projects/{name}/organization", server.authed(server.organizeProject))
 	mux.HandleFunc("GET /projects/{name}/analyse", server.authed(server.analysePage))
@@ -218,6 +231,8 @@ func (server *Server) routes() {
 	mux.HandleFunc("GET /projects/{name}/delete", server.authed(server.deletePage))
 	mux.HandleFunc("POST /projects/{name}/delete", server.authed(server.delete))
 	mux.HandleFunc("GET /settings", server.authed(server.settingsPage))
+	mux.HandleFunc("GET /settings/convention", server.authed(server.conventionPage))
+	mux.HandleFunc("POST /settings/convention", server.authed(server.followConvention))
 	mux.HandleFunc("POST /settings/{section}", server.authed(server.saveSettings))
 	mux.HandleFunc("POST /settings/models/test", server.authed(server.testConnection))
 	mux.HandleFunc("POST /settings/backup/passphrase", server.authed(server.setBackupPassphrase))

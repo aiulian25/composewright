@@ -1,0 +1,72 @@
+{{define "content"}}
+{{$csrf := .CSRF}}
+{{with .Data}}
+<div class="page-head">
+  <h1 class="page-title">Follow my existing setup</h1>
+  <span class="lead">How the stacks already running on your Docker host are set up, as proposals for the environment profile. Nothing changes until you apply.</span>
+  <span class="row push-right"><a class="button button-small" href="/settings/convention">{{template "icon-restart"}}Look again</a><a class="button button-small" href="/settings?section=profile">Back to the profile</a></span>
+</div>
+{{if .Problem}}<p class="banner banner-danger" role="alert">{{.Problem}}</p>{{end}}
+{{if .Rows}}
+<p class="banner banner-info">Read from {{plural .Stacks "running stack" "running stacks"}}: each container's Compose folder, mounts, networks, published addresses, the user it runs as, and of its environment only PUID, PGID and TZ. No other variable and no secret is read.</p>
+<form class="stack" method="post" action="/settings/convention">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <section class="card" aria-labelledby="proposals-title">
+    <div class="card-head"><h2 id="proposals-title">{{template "icon-sliders"}}Proposed settings</h2><span class="note">tick what the profile should take; edit a value first if it is not quite right</span></div>
+    <div class="table-scroll">
+      <table class="table">
+        <thead><tr><th scope="col">Apply</th><th scope="col">Setting</th><th scope="col">Proposed</th><th scope="col">Profile now</th><th scope="col">Evidence</th></tr></thead>
+        <tbody>
+          {{range .Rows}}
+          <tr>
+            <td>{{if eq .State "same"}}<span class="chip chip-ok">already so</span>{{else}}<input type="checkbox" name="apply" value="{{.Key}}" aria-label="Apply {{.Label}}"{{if .Ticked}} checked{{end}}>{{end}}</td>
+            <th scope="row">{{.Label}}</th>
+            <td><input class="mono" name="value.{{.Key}}" type="text" value="{{.Value}}" aria-label="{{.Label}}" spellcheck="false"{{if eq .State "same"}} readonly{{end}}>
+              {{if .Alternatives}}<span class="muted small">Your stacks disagree. Others use: {{range $index, $other := .Alternatives}}{{if $index}}, {{end}}<span class="mono">{{$other.Value}}</span> ({{$other.Stacks}}){{end}}.</span>{{end}}</td>
+            <td class="mono{{if ne .State "yours"}} muted{{end}}">{{if .Current}}{{.Current}}{{else}}not set{{end}}{{if eq .State "yours"}} <span class="chip chip-warn">set by you</span>{{end}}</td>
+            <td><span class="chip{{if eq .Confidence "high"}} chip-ok{{else if eq .Confidence "low"}} chip-warn{{end}}">{{.Confidence}}</span> <span class="muted small">{{.Evidence}}</span></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    <p class="card-body muted small">A setting you already changed is never ticked for you, nor is one your stacks disagree on. A proxy network is added to the networks you have; it does not replace them.</p>
+  </section>
+  <section class="card" aria-labelledby="preview-title">
+    <div class="card-head"><h2 id="preview-title">{{template "icon-file"}}What a new app would get</h2><span class="note">with the ticked settings, for an app called <span class="mono">{{.Preview.Project}}</span></span></div>
+    <div class="table-scroll">
+      <table class="table">
+        <tbody>
+          <tr><th scope="row">Data volume</th><td class="mono">{{.Preview.Data}}</td></tr>
+          <tr><th scope="row">Files saved to</th><td class="mono">{{.Preview.Save}}</td></tr>
+          <tr><th scope="row">Folders owned by</th><td class="mono">{{.Preview.Owner}}</td></tr>
+          <tr><th scope="row">PUID:PGID, where the image documents them</th><td class="mono">{{.Preview.Identity}}</td></tr>
+          <tr><th scope="row">Time zone, where the image documents it</th><td class="mono">{{.Preview.TimeZone}}</td></tr>
+          <tr><th scope="row">Networks joined</th><td class="mono">{{.Preview.Networks}}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="card-body muted small">Projects you already made keep what was chosen for them, and each project can still choose its own storage, networks and ports on its Review page.</p>
+  </section>
+  {{if .Observations}}
+  <section class="card" aria-labelledby="observations-title">
+    <div class="card-head"><h2 id="observations-title">{{template "icon-scan"}}Also seen</h2><span class="note">no profile setting holds these</span></div>
+    <ul class="card-body notes">{{range .Observations}}<li>{{.}}</li>{{end}}</ul>
+  </section>
+  {{end}}
+  {{if .Exceptions}}
+  <section class="card" aria-labelledby="exceptions-title">
+    <div class="card-head"><h2 id="exceptions-title">{{template "icon-warning"}}Exceptions</h2><span class="note">stacks that do otherwise; a project like them needs its own choice</span></div>
+    <ul class="card-body notes">{{range .Exceptions}}<li>{{.}}</li>{{end}}</ul>
+  </section>
+  {{end}}
+  <div class="row">
+    <button class="button" type="submit" name="action" value="preview">Preview</button>
+    <button class="button button-primary" type="submit" name="action" value="apply">Apply the ticked settings</button>
+  </div>
+</form>
+{{else if not .Problem}}
+<p class="banner banner-info">No running stack says how you set things up yet. Start one, or fill in the profile by hand.</p>
+{{end}}
+{{end}}
+{{end}}

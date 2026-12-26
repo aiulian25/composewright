@@ -52,6 +52,9 @@ type Facts struct {
 	Readmes      []string       `json:"readmes"`
 	Summary      Note           `json:"summary"`
 	FileMentions []Note         `json:"file_mentions"`
+	// ComposeSets are the compose files a documented command layers with
+	// -f, in the order it names them.
+	ComposeSets []ComposeSet `json:"compose_sets,omitempty"`
 	// HealthPaths are health endpoints the root README documents.
 	HealthPaths []Note   `json:"health_paths,omitempty"`
 	StackHints  []string `json:"stack_hints"`
@@ -258,6 +261,13 @@ type DockerRun struct {
 	Volumes  []string   `json:"volumes"`
 	Env      []KeyValue `json:"env"`
 	Location Location   `json:"location"`
+}
+
+// ComposeSet is a base compose file and the files a command layers over
+// it, as written on the page.
+type ComposeSet struct {
+	Files    []string `json:"files"`
+	Location Location `json:"location"`
 }
 
 type Note struct {

@@ -123,8 +123,12 @@ func isMountedConfig(base string) bool {
 	return slices.Contains(mountedConfigNames, base) || slices.Contains(mountedConfigExtensions, strings.ToLower(path.Ext(base)))
 }
 
+// WorkflowDirectory holds the CI workflows, the only files kept of the
+// folder it is in.
+const WorkflowDirectory = ".github/workflows"
+
 func isWorkflow(name string) bool {
-	return strings.HasPrefix(name, ".github/workflows/") && isYAML(path.Base(name))
+	return strings.HasPrefix(name, WorkflowDirectory+"/") && isYAML(path.Base(name))
 }
 
 func isDocsMarkdown(directories []string, base string) bool {

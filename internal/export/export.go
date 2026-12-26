@@ -65,6 +65,23 @@ type Bundle struct {
 	Config     map[string][]byte
 }
 
+// Check refuses a bundle whose secret or config files would not land in
+// their own folders: one named as compose.yaml, .env or DEPLOY.md, or as a
+// file of the other kind, would replace what the person reviewed.
+func (bundle Bundle) Check() error {
+	for name := range bundle.Secrets {
+		if !ir.IsSecretPath(name) {
+			return fmt.Errorf("secret file %q must be a file of its own directly under %s/", name, ir.SecretsDirectory)
+		}
+	}
+	for name := range bundle.Config {
+		if !ir.IsConfigPath(name) {
+			return fmt.Errorf("bundled file %q must be a file of its own directly under %s/", name, ir.ConfigDirectory)
+		}
+	}
+	return nil
+}
+
 // file is one file an export writes, with its mode.
 type file struct {
 	content []byte
@@ -83,20 +100,59 @@ type Written struct {
 // config files go to both, readable by the container's user (0644). An
 // empty target uses profile.storage.save_dir.
 func Write(target string, profile config.Profile, bundle Bundle, overwrite bool) (Written, error) {
-	if templates, isArcane := strings.CutPrefix(target, arcanePrefix); isArcane {
-		directory := filepath.Join(templates, bundle.Project)
-		files := map[string]file{ComposeName: {bundle.Compose, fileMode}, EnvExampleName: {bundle.EnvExample, fileMode}}
-		withMode(files, bundle.Config, ir.ConfigFileMode)
-		return write(directory, files, overwrite, false)
-	}
-	directory, err := folder(target, profile, bundle.Project)
+	directory, files, secrets, err := destinationFiles(target, profile, bundle)
 	if err != nil {
 		return Written{}, err
 	}
-	files := map[string]file{ComposeName: {bundle.Compose, fileMode}, EnvName: {bundle.Env, fileMode}, DeployName: {bundle.Deploy, fileMode}}
+	return write(directory, files, overwrite, secrets)
+}
+
+// destinationFiles are the folder a target names and the files a save puts
+// there, and whether they hold secrets: an Arcane template gets none.
+func destinationFiles(target string, profile config.Profile, bundle Bundle) (directory string, files map[string]file, secrets bool, err error) {
+	if err := bundle.Check(); err != nil {
+		return "", nil, false, err
+	}
+	if templates, isArcane := strings.CutPrefix(target, arcanePrefix); isArcane {
+		files = map[string]file{ComposeName: {bundle.Compose, fileMode}, EnvExampleName: {bundle.EnvExample, fileMode}}
+		withMode(files, bundle.Config, ir.ConfigFileMode)
+		return filepath.Join(templates, bundle.Project), files, false, nil
+	}
+	if directory, err = folder(target, profile, bundle.Project); err != nil {
+		return "", nil, false, err
+	}
+	files = map[string]file{ComposeName: {bundle.Compose, fileMode}, EnvName: {bundle.Env, fileMode}, DeployName: {bundle.Deploy, fileMode}}
 	withMode(files, bundle.Secrets, fileMode)
 	withMode(files, bundle.Config, ir.ConfigFileMode)
-	return write(directory, files, overwrite, true)
+	return directory, files, true, nil
+}
+
+// Preview is what a save to a target would do, found without writing
+// anything: the folder, every file by its path in it, the ones already
+// there, and why the folder cannot be saved to, if it cannot.
+type Preview struct {
+	Directory string
+	Files     []string
+	// Existing are the files of Files the folder already holds: a save
+	// asks before it replaces them.
+	Existing []string
+	// Problem says why the folder cannot be saved to; nil when it can.
+	Problem error
+}
+
+// Look previews a save of bundle to target.
+func Look(target string, profile config.Profile, bundle Bundle) (Preview, error) {
+	directory, files, _, err := destinationFiles(target, profile, bundle)
+	if err != nil {
+		return Preview{}, err
+	}
+	preview := Preview{Directory: directory, Files: slices.Sorted(maps.Keys(files)), Problem: checkDestination(directory)}
+	for _, name := range preview.Files {
+		if _, err := os.Lstat(filepath.Join(directory, filepath.FromSlash(name))); err == nil {
+			preview.Existing = append(preview.Existing, name)
+		}
+	}
+	return preview, nil
 }
 
 // withMode adds contents to files, each with mode.
@@ -111,8 +167,12 @@ func withMode(files map[string]file, contents map[string][]byte, mode fs.FileMod
 // Every content and path is one single-quoted printf argument, so the shell
 // reads it as data whatever it holds, and each file holds its content
 // exactly: no newline ends up in a password. The umask keeps every file
-// private from the moment it is created.
-func Shell(bundle Bundle) []byte {
+// private from the moment it is created. A bundle that fails Check is
+// refused.
+func Shell(bundle Bundle) ([]byte, error) {
+	if err := bundle.Check(); err != nil {
+		return nil, err
+	}
 	var script strings.Builder
 	fmt.Fprintf(&script, "umask %03o\n", privateUmask)
 	files := map[string]file{ComposeName: {bundle.Compose, fileMode}, EnvName: {bundle.Env, fileMode}, DeployName: {bundle.Deploy, fileMode}}
@@ -128,7 +188,7 @@ func Shell(bundle Bundle) []byte {
 		quotedName := shellQuoted(name)
 		fmt.Fprintf(&script, "%s > %s\nchmod %o %s\n", shellWrite(files[name].content), quotedName, files[name].mode, quotedName)
 	}
-	return []byte(script.String())
+	return []byte(script.String()), nil
 }
 
 // shellWrite is the command that prints content exactly. A shell word
@@ -176,6 +236,9 @@ func folder(target string, profile config.Profile, project string) (string, erro
 // symbolic link there can never lead a file elsewhere. The chosen folder may
 // itself be a link or a mount.
 func write(directory string, files map[string]file, overwrite, secrets bool) (Written, error) {
+	if err := checkDestination(directory); err != nil {
+		return Written{}, err
+	}
 	if err := os.MkdirAll(directory, dirMode); err != nil {
 		return Written{}, err
 	}

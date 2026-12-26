@@ -49,7 +49,7 @@ var Engines = []string{EngineRules, EngineAssisted, EngineModel}
 // leaves the rules' plan and says so.
 func draft(ctx context.Context, dependencies Dependencies, options *Options, result *Result) error {
 	input := rules.Input{Facts: result.Facts, Source: result.Source, Name: options.Name, EnabledOptional: options.EnabledOptional,
-		ComposeFile: options.ComposeFile, Catalogue: catalogueOf(dependencies.Workspace)}
+		ComposeFile: options.ComposeFile, AppService: options.AppService, Catalogue: catalogueOf(dependencies.Workspace)}
 	rulePlan := rules.Build(ctx, input)
 	kept := options.EnabledOptional == nil
 	previous, err := previousOptions(ctx, dependencies.Workspace, rulePlan.App.Name, result.Source.URL, options.Uploaded)
@@ -57,13 +57,18 @@ func draft(ctx context.Context, dependencies Dependencies, options *Options, res
 		return err
 	}
 	carryPrevious(&input, previous, kept)
+	if err := askDeployment(options, input); err != nil {
+		return err
+	}
 	composeCarried := input.ComposeFile != options.ComposeFile
+	appCarried := input.AppService != options.AppService
+	options.AppService = input.AppService
 	if composeCarried {
 		// The file carried over may name its app service otherwise; the
 		// project keeps the name it was found by.
 		input.Name = cmp.Or(input.Name, rulePlan.App.Name)
 	}
-	if composeCarried || !slices.Equal(input.EnabledOptional, options.EnabledOptional) {
+	if composeCarried || appCarried || !slices.Equal(input.EnabledOptional, options.EnabledOptional) {
 		rulePlan = rules.Build(ctx, input)
 	}
 	// The file the rules built from is kept, so a regeneration stays on it
@@ -103,10 +108,11 @@ func catalogueOf(opened *workspace.Workspace) *rules.Catalogue {
 }
 
 // carryPrevious fills in from the options the project was last generated
-// with what a person left unnamed: the compose file, and the optional
-// services when kept.
+// with what a person left unnamed: the compose file, the
+// main service, and the optional services when kept.
 func carryPrevious(input *rules.Input, previous Options, kept bool) {
 	input.ComposeFile = cmp.Or(input.ComposeFile, previous.ComposeFile)
+	input.AppService = cmp.Or(input.AppService, previous.AppService)
 	if kept {
 		input.EnabledOptional = previous.EnabledOptional
 	}
@@ -155,9 +161,16 @@ func latestGeneration(ctx context.Context, database *store.Store, name string) (
 func modelDraft(ctx context.Context, dependencies Dependencies, enabled []string, composeFile string, result *Result) {
 	rulePlan := result.Plan
 	observer := dependencies.Observer
+	leaveModel, err := dependencies.enter(ctx, ClassModel, StepModel)
+	if err != nil {
+		result.Notices = append(result.Notices, modelFailed+err.Error())
+		observer.step(StepModel, StateSkipped, modelFailed+err.Error())
+		return
+	}
 	observer.step(StepModel, StateRunning, "")
 	facts := result.Facts.Started(enabled).FromCompose(composeFile)
 	proposal, call, err := dependencies.Assistant.Draft(ctx, facts, documents(result.Source.Directory, result.Facts.Readmes))
+	leaveModel()
 	if err != nil {
 		result.Notices = append(result.Notices, modelFailed+err.Error())
 		observer.step(StepModel, StateSkipped, modelFailed+err.Error())
@@ -207,9 +220,17 @@ func fill(ctx context.Context, dependencies Dependencies, options Options, resul
 		observer.step(StepModel, StateSkipped, nothingToAsk)
 		return
 	}
+	leaveModel, err := dependencies.enter(ctx, ClassModel, StepModel)
+	if err != nil {
+		result.Engine = EngineRules
+		result.Notices = append(result.Notices, modelFailed+err.Error())
+		observer.step(StepModel, StateSkipped, modelFailed+err.Error())
+		return
+	}
 	observer.step(StepModel, StateRunning, "")
 	facts := result.Facts.Started(options.EnabledOptional).FromCompose(options.ComposeFile)
 	proposal, call, err := dependencies.Assistant.Fill(ctx, result.Plan, fields, facts, documents(result.Source.Directory, result.Facts.Readmes))
+	leaveModel()
 	if err != nil {
 		result.Engine = EngineRules
 		result.Notices = append(result.Notices, modelFailed+err.Error())

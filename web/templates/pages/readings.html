@@ -1,0 +1,26 @@
+{{define "content"}}
+{{$csrf := .CSRF}}
+{{with .Data}}
+<div class="page-head">
+  <h1>Which branch or tag?</h1>
+  <span class="chip chip-mono">{{.Source}}</span>
+</div>
+{{if .Problem}}<p class="banner banner-danger" role="alert">{{.Problem}}</p>{{end}}
+<p class="banner banner-info">This link can be read in more than one way: a branch and a tag share a name, or the branch name reaches into what could be the folder. Choose the one you mean.</p>
+<form method="post" action="/jobs/{{.Job}}/readings">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <section class="card" aria-labelledby="readings-title">
+    <div class="card-head"><h2 id="readings-title">{{template "icon-branch"}}Readings of the link</h2><span class="note">{{plural (len .Choices) "reading" "readings"}}</span></div>
+    <fieldset class="option-list">
+      <legend class="visually-hidden">Branch or tag the link names</legend>
+      {{range .Choices}}<label class="option"><input type="radio" name="reference" value="{{.Value}}"{{if .Selected}} checked{{end}}><span class="option-text"><span class="option-name mono">{{.Label}}</span><span class="option-sub">{{.Sub}}</span></span></label>{{end}}
+    </fieldset>
+    <p class="card-body muted small"><span class="mono">heads/</span> names a branch and <span class="mono">tags/</span> a tag.</p>
+  </section>
+  <div class="row">
+    <a class="button" href="/new">{{template "icon-restart"}}Start over</a>
+    <button class="button button-primary" type="submit">Continue {{template "icon-arrow"}}</button>
+  </div>
+</form>
+{{end}}
+{{end}}

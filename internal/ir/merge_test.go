@@ -154,6 +154,23 @@ func TestFromModelStampsEverything(t *testing.T) {
 	}
 }
 
+// TestFromModelLeavesStorageToThePerson: where a mount's data lives, and
+// any host path, are a person's choices; a model's are cleared.
+func TestFromModelLeavesStorageToThePerson(t *testing.T) {
+	proposal := hostileProposal()
+	for index := range proposal.Services {
+		proposal.Services[index].Volumes = append(proposal.Services[index].Volumes,
+			Volume{Name: "host", ContainerPath: "/host", Storage: MountHostPath, Source: "/", ReadOnly: true})
+	}
+	for _, service := range FromModel(proposal).Services {
+		for _, volume := range service.Volumes {
+			if volume.Storage != "" || volume.Source != "" {
+				t.Fatalf("%s keeps the model's storage %q and source %q", service.Name, volume.Storage, volume.Source)
+			}
+		}
+	}
+}
+
 func TestFillableSkipsImagesAndConfidentValues(t *testing.T) {
 	fields := strings.Join(Fillable(rulePlan(), ModelThreshold), ",")
 	want := "app.summary,services.0.healthcheck,services.0.ports,env_file.BASE_URL.description,services.2.role,services.2.healthcheck"

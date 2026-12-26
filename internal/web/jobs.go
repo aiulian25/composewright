@@ -31,11 +31,15 @@ const (
 	eventNotice = "notice"
 	eventDone   = "done"
 
-	maxRunningJobs = 2
-	maxJobLines    = 5000
-	jobRetention   = time.Hour
-	jobIDBytes     = 16
-	sseHeartbeat   = 15 * time.Second
+	// maxPendingJobs bounds the runs going or waiting at once; each
+	// stage of a run then waits its turn for the network, the model or a
+	// sandbox.
+	maxPendingJobs  = 12
+	pendingConflict = "%d runs are already going or waiting. Wait for one to finish, or stop one."
+	maxJobLines     = 5000
+	jobRetention    = time.Hour
+	jobIDBytes      = 16
+	sseHeartbeat    = 15 * time.Second
 	// heartbeatEvent is a named event, not a comment, so the page sees it
 	// and can tell a quiet run from a dead connection (app.js).
 	heartbeatEvent = "event: ping\ndata: {}\n\n"
@@ -86,6 +90,10 @@ type job struct {
 	lines    []sandbox.Line
 	dropped  int
 	result   *pipeline.Result
+	choice   *deploymentChoice
+	// readings is set when the run stopped on a link that can be read
+	// in more than one way.
+	readings *linkReadings
 	cancel   context.CancelFunc
 	now      func() time.Time
 }
@@ -110,6 +118,10 @@ type snapshot struct {
 	Lines    []sandbox.Line
 	Dropped  int
 	Result   *pipeline.Result
+	// Choice is set when the run stopped to ask which deployment is meant.
+	Choice *deploymentChoice
+	// Readings is set when the run stopped on an ambiguous link.
+	Readings *linkReadings
 }
 
 func (current *job) snapshot() snapshot {
@@ -126,7 +138,21 @@ func (current *job) snapshot() snapshot {
 	return snapshot{ID: current.ID, Events: len(current.events), Kind: current.Kind, Title: current.Title, Project: current.project, Started: current.Started,
 		Finished: current.finished, Ended: current.ended, Failure: current.failure, Next: current.next, Steps: steps, Timings: timings,
 		Facts: current.facts, Source: current.source, Notices: append([]string(nil), current.notices...),
-		Lines: append([]sandbox.Line(nil), current.lines...), Dropped: current.dropped, Result: current.result}
+		Lines: append([]sandbox.Line(nil), current.lines...), Dropped: current.dropped, Result: current.result, Choice: current.choice, Readings: current.readings}
+}
+
+// chooseReading keeps the readings of the link a run stopped on.
+func (current *job) chooseReading(choice *linkReadings) {
+	current.mutex.Lock()
+	defer current.mutex.Unlock()
+	current.readings = choice
+}
+
+// choose keeps the deployments a run stopped to ask about.
+func (current *job) choose(choice *deploymentChoice) {
+	current.mutex.Lock()
+	defer current.mutex.Unlock()
+	current.choice = choice
 }
 
 // add appends an event and wakes every stream waiting for one.
@@ -141,14 +167,8 @@ func (current *job) observer() pipeline.Observer {
 		Step: func(step pipeline.Step) {
 			current.mutex.Lock()
 			defer current.mutex.Unlock()
-			now := current.now()
-			record := current.timings[step.Name]
-			if step.State == pipeline.StateRunning {
-				record.started = now
-			} else {
-				record.ended = now
-			}
-			current.timings[step.Name], current.steps[step.Name] = record, step
+			current.steps[step.Name] = step
+			current.time(step)
 			current.add(event{Kind: eventStep, Step: &step})
 		},
 		Facts: func(facts *extract.Facts, source *fetch.Source) {
@@ -171,6 +191,21 @@ func (current *job) observer() pipeline.Observer {
 			current.add(event{Kind: eventLine, Line: &line})
 		},
 	}
+}
+
+// time notes when a step began and ended. A step waiting in line has done
+// neither: its wait is not its work.
+func (current *job) time(step pipeline.Step) {
+	if step.State == pipeline.StateQueued {
+		return
+	}
+	record := current.timings[step.Name]
+	if step.State == pipeline.StateRunning {
+		record.started, record.ended = current.now(), time.Time{}
+	} else {
+		record.ended = current.now()
+	}
+	current.timings[step.Name] = record
 }
 
 func (current *job) notice(text string) {
@@ -203,8 +238,11 @@ func (current *job) since(index int) ([]event, <-chan struct{}, bool) {
 	return append([]event(nil), current.events[index:]...), current.changed, current.finished
 }
 
-// jobs runs at most two at a time, one per project.
+// jobs runs one job per project and lets a bounded number go or wait at
+// once; lanes makes their stages take turns at the network, the model and
+// the sandbox.
 type jobs struct {
+	lanes     *pipeline.Lanes
 	timeout   time.Duration
 	restoring bool
 	mutex     sync.Mutex
@@ -215,7 +253,7 @@ type jobs struct {
 }
 
 func newJobs(now func() time.Time, logger *slog.Logger) *jobs {
-	return &jobs{timeout: 2 * time.Hour, byID: map[string]*job{}, now: now, logger: logger}
+	return &jobs{lanes: pipeline.DefaultLanes(), timeout: 2 * time.Hour, byID: map[string]*job{}, now: now, logger: logger}
 }
 
 // work is what a job does; it returns where the browser goes next.
@@ -238,8 +276,8 @@ func (registry *jobs) start(kind, title, project string, run work) (*job, error)
 			return nil, conflict(runningConflict, project)
 		}
 	}
-	if running >= maxRunningJobs {
-		return nil, conflict("Two runs are already going. Wait for one of them to finish.")
+	if running >= maxPendingJobs {
+		return nil, conflict(pendingConflict, maxPendingJobs)
 	}
 	identifier := make([]byte, jobIDBytes)
 	if _, err := rand.Read(identifier); err != nil {
@@ -285,6 +323,13 @@ func (current *job) isFinished() bool {
 	current.mutex.Lock()
 	defer current.mutex.Unlock()
 	return current.finished
+}
+
+// queued reports whether a step of the job waits in line.
+func (current *job) queued(step string) bool {
+	current.mutex.Lock()
+	defer current.mutex.Unlock()
+	return current.steps[step].State == pipeline.StateQueued
 }
 
 func (current *job) projectName() string {
@@ -444,7 +489,7 @@ func (registry *jobs) validating() (string, bool) {
 	registry.mutex.Lock()
 	defer registry.mutex.Unlock()
 	for _, existing := range registry.byID {
-		if !existing.isFinished() && existing.Kind == jobValidate {
+		if !existing.isFinished() && existing.Kind == jobValidate && !existing.queued(pipeline.StepValidate) {
 			return existing.projectName(), true
 		}
 	}

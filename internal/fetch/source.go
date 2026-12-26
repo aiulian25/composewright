@@ -41,9 +41,36 @@ type Source struct {
 	Directory    string `json:"-"`
 	Subdir       string `json:"subdir,omitempty"`
 	SelectedFile string `json:"selected_file,omitempty"`
+	// Sparse says the files were read one by one through the trees API,
+	// the repository's archive being past the limits.
+	Sparse bool `json:"sparse,omitempty"`
 	// Note says how the source was fetched or unpacked, for the fetch step.
 	Note    string `json:"-"`
 	cleanup func() error
+}
+
+// RepositoryURL is the repository the source was read from. URL keeps the
+// tree or blob link of a selected folder or file, which tells one project of
+// a repository from another; an image's source label names the repository.
+func (source *Source) RepositoryURL() string {
+	location, selected, err := ParseGitHubLocation(source.URL)
+	if !selected || err != nil {
+		return source.URL
+	}
+	return CanonicalGitHubURL(location.Owner, location.Repository)
+}
+
+// IsCommit reports whether ref is a full commit id: unlike a branch or a
+// tag, it names the same files for ever.
+func IsCommit(ref string) bool {
+	return commitPattern.MatchString(ref)
+}
+
+// Restored is a source whose files were kept from an earlier fetch and
+// copied into directory, which Close removes; record says what they are.
+func Restored(record Source, directory string) *Source {
+	record.Directory, record.cleanup = directory, func() error { return os.RemoveAll(directory) }
+	return &record
 }
 
 // Close removes anything fetching created on disk.

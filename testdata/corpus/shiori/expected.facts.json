@@ -1,5 +1,19 @@
 {
   "files": [
+    ".github/workflows/_buildx.yml",
+    ".github/workflows/_delete-registry-tag.yml",
+    ".github/workflows/_e2e.yml",
+    ".github/workflows/_golangci-lint.yml",
+    ".github/workflows/_gorelease.yml",
+    ".github/workflows/_mkdocs-check.yml",
+    ".github/workflows/_mkdocs-publish.yml",
+    ".github/workflows/_styles-check.yml",
+    ".github/workflows/_swagger-check.yml",
+    ".github/workflows/_test.yml",
+    ".github/workflows/pull_request.yml",
+    ".github/workflows/pull_request_closed.yml",
+    ".github/workflows/push.yml",
+    ".github/workflows/version_bump.yml",
     ".golangci.yml",
     ".goreleaser.yaml",
     "Dockerfile",
@@ -1390,14 +1404,14 @@
   },
   "file_mentions": [
     {
-      "text": "push.yml",
+      "text": "//github.com/go-shiori/shiori/actions/workflows/push.yml",
       "location": {
         "file": "README.md",
         "line": 3
       }
     },
     {
-      "text": "push.yml",
+      "text": "//github.com/go-shiori/shiori/actions/workflows/push.yml",
       "location": {
         "file": "README.md",
         "line": 3

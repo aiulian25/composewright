@@ -1,5 +1,26 @@
 {
   "files": [
+    ".github/workflows/ai-slop.yml",
+    ".github/workflows/auto-test.yml",
+    ".github/workflows/autofix.yml",
+    ".github/workflows/build-docker-base.yml",
+    ".github/workflows/build-docker-pr-test.yml",
+    ".github/workflows/build-docker-push.yml",
+    ".github/workflows/close-incorrect-issue.yml",
+    ".github/workflows/codeql-analysis.yml",
+    ".github/workflows/conflict-labeler.yml",
+    ".github/workflows/deleted-pr.yml",
+    ".github/workflows/duplicate-issues.yml",
+    ".github/workflows/mark-as-draft-on-requesting-changes.yml",
+    ".github/workflows/new-contributor-pr.yml",
+    ".github/workflows/npm-update.yml",
+    ".github/workflows/pr-description-check.yml",
+    ".github/workflows/pr-title.yml",
+    ".github/workflows/prevent-file-change.yml",
+    ".github/workflows/release-nightly.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/stale-bot.yml",
+    ".github/workflows/validate.yml",
     "README.md",
     "compose.yaml",
     "db/knex_migrations/README.md",
@@ -2093,7 +2114,7 @@
       }
     },
     {
-      "text": "compose.yaml",
+      "text": "//raw.githubusercontent.com/louislam/uptime-kuma/master/compose.yaml",
       "location": {
         "file": "README.md",
         "line": 45

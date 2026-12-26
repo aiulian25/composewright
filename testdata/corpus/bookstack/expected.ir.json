@@ -187,6 +187,9 @@
           "name": "config",
           "container_path": "/config",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "README.md#L116:135",
@@ -322,6 +325,9 @@
           "name": "mariadb-data",
           "container_path": "/var/lib/mysql",
           "description": "mariadb data",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "sidecar_rule",
             "source_ref": "",
@@ -571,6 +577,11 @@
       "claim": "compose file README.md#L116 chosen among 0 upstream compose files and 1 compose examples in the docs",
       "file": "README.md#L116",
       "line": 0
+    },
+    {
+      "claim": "service bookstack is the app: the documentation names its image; upstream publishes its port; its image name resembles the repository's",
+      "file": "README.md#L116",
+      "line": 119
     },
     {
       "claim": "app image lscr.io/linuxserver/bookstack",

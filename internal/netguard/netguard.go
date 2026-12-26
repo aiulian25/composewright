@@ -84,6 +84,42 @@ type Guard struct {
 	// requests reuse kept-alive connections instead of each opening one.
 	mutex      sync.Mutex
 	transports map[Purpose]*http.Transport
+	usage      map[Purpose]*Usage
+}
+
+// Usage is what one purpose's requests cost: how many were sent, and the
+// bytes of the answers read. It counts only; no address, header or body is
+// kept.
+type Usage struct {
+	Requests int   `json:"requests"`
+	Bytes    int64 `json:"bytes"`
+}
+
+// Usage is every purpose's usage since the guard was made, by purpose.
+func (guard *Guard) Usage() map[Purpose]Usage {
+	guard.mutex.Lock()
+	defer guard.mutex.Unlock()
+	usage := make(map[Purpose]Usage, len(guard.usage))
+	for purpose, counted := range guard.usage {
+		usage[purpose] = *counted
+	}
+	return usage
+}
+
+// count adds to a purpose's usage.
+func (guard *Guard) count(purpose Purpose, requests int, bytes int64) {
+	guard.mutex.Lock()
+	defer guard.mutex.Unlock()
+	if guard.usage == nil {
+		guard.usage = map[Purpose]*Usage{}
+	}
+	counted, known := guard.usage[purpose]
+	if !known {
+		counted = &Usage{}
+		guard.usage[purpose] = counted
+	}
+	counted.Requests += requests
+	counted.Bytes += bytes
 }
 
 // New reads HTTPS_PROXY and NO_PROXY once. A configured proxy is trusted:
@@ -169,7 +205,9 @@ func (transport roundTripper) RoundTrip(request *http.Request) (*http.Response, 
 		request = request.Clone(request.Context())
 		request.Header.Set(userAgentHeader, userAgentPrefix+transport.guard.policy.Version)
 	}
-	return boundedRoundTrip(transport.base, request, transport.purpose, transport.guard.budgets(transport.purpose))
+	transport.guard.count(transport.purpose, 1, 0)
+	counted := func(read int64) { transport.guard.count(transport.purpose, 0, read) }
+	return boundedRoundTrip(transport.base, request, transport.purpose, transport.guard.budgets(transport.purpose), counted)
 }
 
 // Allows reports whether host is on the purpose's allowlist.

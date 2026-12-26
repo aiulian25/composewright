@@ -148,6 +148,9 @@
           "name": "mealie-data",
           "container_path": "/app/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/docker-compose.yml:11",
@@ -1067,6 +1070,11 @@
       "claim": "compose file docker/docker-compose.yml chosen among 2 upstream compose files and 4 compose examples in the docs",
       "file": "docker/docker-compose.yml",
       "line": 1
+    },
+    {
+      "claim": "service mealie is the app: it is built from the repository; upstream publishes its port; it is named as the repository; its image name resembles the repository's",
+      "file": "docker/docker-compose.yml",
+      "line": 2
     },
     {
       "claim": "app image ghcr.io/mealie-recipes/mealie",

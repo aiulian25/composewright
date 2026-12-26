@@ -43,6 +43,9 @@
           "name": "shiori",
           "container_path": "/shiori",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "readme",
             "source_ref": "docs/Usage.md:23",

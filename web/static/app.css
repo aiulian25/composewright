@@ -2066,6 +2066,7 @@ legend {
 }
 
 .run-step[data-state="pending"],
+.run-step[data-state="queued"],
 .run-step[data-state="skipped"] {
   color: var(--text-muted);
 }
@@ -2088,6 +2089,7 @@ legend {
 .run-step[data-state="failed"] .mark-failed,
 .run-step[data-state="running"] .mark-running,
 .run-step[data-state="pending"] .mark-pending,
+.run-step[data-state="queued"] .mark-pending,
 .run-step[data-state="skipped"] .mark-pending {
   display: inline-grid;
 }

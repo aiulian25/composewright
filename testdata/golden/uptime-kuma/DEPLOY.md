@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:3001
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep uptime-kuma`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep uptime-kuma`); `docker compose down -v` deletes them: data.
 
 ## After the first start
 

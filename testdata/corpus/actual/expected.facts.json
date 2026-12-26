@@ -2,6 +2,45 @@
   "files": [
     ".claude/skills/review-actual-pr/references/highlight-element.js",
     ".coderabbit.yaml",
+    ".github/workflows/ai-generated-label.yml",
+    ".github/workflows/api-browser-test.yml",
+    ".github/workflows/autofix.yml",
+    ".github/workflows/build.yml",
+    ".github/workflows/check.yml",
+    ".github/workflows/codeql.yml",
+    ".github/workflows/count-points.yml",
+    ".github/workflows/crdt-version-check.yml",
+    ".github/workflows/cut-release-branch.yml",
+    ".github/workflows/dependency-review.yml",
+    ".github/workflows/discord-release-notifications.yml",
+    ".github/workflows/do-not-merge.yml",
+    ".github/workflows/docker-nightly.yml",
+    ".github/workflows/docker-release.yml",
+    ".github/workflows/docs-spelling.yml",
+    ".github/workflows/e2e-test.yml",
+    ".github/workflows/e2e-vrt-comment.yml",
+    ".github/workflows/electron-master.yml",
+    ".github/workflows/electron-pr.yml",
+    ".github/workflows/fork-pr-welcome.yml",
+    ".github/workflows/i18n-string-extract-master.yml",
+    ".github/workflows/issues-close-feature-requests.yml",
+    ".github/workflows/issues-close-tech-support.yml",
+    ".github/workflows/issues-feature-implemented.yml",
+    ".github/workflows/issues-remove-help-wanted.yml",
+    ".github/workflows/migration-warnings-comment.yml",
+    ".github/workflows/netlify-release.yml",
+    ".github/workflows/news-feed-check.yml",
+    ".github/workflows/nightly-theme-catalog-scan.yml",
+    ".github/workflows/publish-crdt.yml",
+    ".github/workflows/publish-flathub.yml",
+    ".github/workflows/publish-microsoft-store.yml",
+    ".github/workflows/publish-nightly-electron.yml",
+    ".github/workflows/publish-npm-packages.yml",
+    ".github/workflows/release-notes.yml",
+    ".github/workflows/size-compare.yml",
+    ".github/workflows/stale.yml",
+    ".github/workflows/vrt-update-apply.yml",
+    ".github/workflows/vrt-update-generate.yml",
     ".yarnrc.yml",
     "Dockerfile",
     "README.md",
@@ -1725,6 +1764,22 @@
     }
   ],
   "images": [
+    {
+      "reference": "ghcr.io/actualbudget/actual-server",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/docker-release.yml",
+        "line": 15
+      }
+    },
+    {
+      "reference": "ghcr.io/actualbudget/actual",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/docker-release.yml",
+        "line": 16
+      }
+    },
     {
       "reference": "actual-development",
       "kind": "compose",

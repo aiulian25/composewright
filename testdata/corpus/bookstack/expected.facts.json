@@ -1,5 +1,12 @@
 {
   "files": [
+    ".github/workflows/call_issue_pr_tracker.yml",
+    ".github/workflows/call_issues_cron.yml",
+    ".github/workflows/external_trigger.yml",
+    ".github/workflows/external_trigger_scheduler.yml",
+    ".github/workflows/greetings.yml",
+    ".github/workflows/package_trigger_scheduler.yml",
+    ".github/workflows/permissions.yml",
     "Dockerfile",
     "Dockerfile.aarch64",
     "README.md",
@@ -610,6 +617,14 @@
     }
   ],
   "images": [
+    {
+      "reference": "codeberg.org/api/v1/repos/bookstack/bookstack/releases/latest",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/external_trigger.yml",
+        "line": 32
+      }
+    },
     {
       "reference": "lscr.io/linuxserver/bookstack:latest",
       "kind": "compose",

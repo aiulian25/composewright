@@ -83,6 +83,9 @@
           "name": "data",
           "container_path": "/var/www/FreshRSS/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "Docker/freshrss/docker-compose.yml:20",
@@ -93,6 +96,9 @@
           "name": "extensions",
           "container_path": "/var/www/FreshRSS/extensions",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "Docker/freshrss/docker-compose.yml:21",
@@ -553,6 +559,11 @@
       "claim": "compose file Docker/freshrss/docker-compose.yml chosen among 3 upstream compose files and 2 compose examples in the docs",
       "file": "Docker/freshrss/docker-compose.yml",
       "line": 1
+    },
+    {
+      "claim": "service freshrss is the app: its image is named as the repository; the documentation names its image; it is named as the repository",
+      "file": "Docker/freshrss/docker-compose.yml",
+      "line": 6
     },
     {
       "claim": "app image docker.io/freshrss/freshrss",

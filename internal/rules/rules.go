@@ -42,6 +42,9 @@ type Input struct {
 	// ComposeFile is the path of the compose file to build from; empty, or
 	// one the facts lack, R1 chooses.
 	ComposeFile string
+	// AppService is the service of the compose file a person named as the
+	// main one; empty, the rules choose.
+	AppService string
 	// Catalogue is what the rules know of images; nil is the catalogue
 	// composewright ships.
 	Catalogue *Catalogue

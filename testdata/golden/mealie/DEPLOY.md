@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:9091
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep mealie`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep mealie`); `docker compose down -v` deletes them: mealie-data.
 
 ## Optional settings
 

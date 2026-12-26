@@ -19,9 +19,15 @@ var (
 	imageKeyLine  = regexp.MustCompile(`^\s*image:\s*["']?([^\s"'#]+)`)
 	dockerPull    = regexp.MustCompile(`\bdocker\s+pull\s+([^\s\\]+)`)
 	dockerRunLine = regexp.MustCompile(`\b(?:docker|podman)\s+(?:container\s+)?run\b`)
-	yamlFileName  = regexp.MustCompile(`[A-Za-z0-9_.-]+\.ya?ml\b`)
-	proseLine     = regexp.MustCompile(`^[A-Za-z*_"'(]`)
-	markdownLink  = regexp.MustCompile(`\[\[?([^\]]*)\]\([^)]*\)\]?`)
+	// yamlFileName keeps the folders written before the name, so a page
+	// that names deploy/compose.yaml points at that file and no other.
+	yamlFileName = regexp.MustCompile(`[A-Za-z0-9_./-]+\.ya?ml\b`)
+	// composeCommand is a compose command line, and composeFileFlag each
+	// file it names with -f, which Compose layers in that order.
+	composeCommand  = regexp.MustCompile(`\bcompose\b`)
+	composeFileFlag = regexp.MustCompile(`(?:^|\s)(?:-f|--file)[=\s]\s*["']?([A-Za-z0-9_./-]+\.ya?ml)\b`)
+	proseLine       = regexp.MustCompile(`^[A-Za-z*_"'(]`)
+	markdownLink    = regexp.MustCompile(`\[\[?([^\]]*)\]\([^)]*\)\]?`)
 	// healthPath is a health endpoint a README documents, written alone or
 	// at the end of a URL without a port, since a URL with one may name a
 	// management port the probe does not ask; healthWord must be on the
@@ -60,6 +66,7 @@ type markdownScan struct {
 	notes         []Note
 	summary       Note
 	fileMentions  []Note
+	composeSets   []ComposeSet
 	healthPaths   []Note
 	composeBlocks []sourceFile
 }
@@ -115,6 +122,7 @@ func scanMarkdown(relative string, content []byte) markdownScan {
 		for _, name := range yamlFileName.FindAllString(line, -1) {
 			scan.fileMentions = append(scan.fileMentions, Note{Text: name, Location: at})
 		}
+		scan.composeCommandIn(line, at)
 		if dockerRunLine.MatchString(line) {
 			command, last := joinContinued(lines, index)
 			scan.dockerRun(command, at)
@@ -307,4 +315,19 @@ func plainText(line string) string {
 	text := markdownLink.ReplaceAllString(strings.TrimSpace(line), "$1")
 	text = strings.NewReplacer("**", "", "__", "", "`", "").Replace(text)
 	return strings.Join(strings.Fields(text), " ")
+}
+
+// composeCommandIn keeps the files a compose command on line layers with
+// -f, when it names more than one: the first is the base.
+func (scan *markdownScan) composeCommandIn(line string, at Location) {
+	if !composeCommand.MatchString(line) {
+		return
+	}
+	var files []string
+	for _, match := range composeFileFlag.FindAllStringSubmatch(line, -1) {
+		files = append(files, match[1])
+	}
+	if len(files) > 1 {
+		scan.composeSets = append(scan.composeSets, ComposeSet{Files: files, Location: at})
+	}
 }

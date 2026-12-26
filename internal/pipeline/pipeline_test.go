@@ -554,6 +554,37 @@ func TestModelLeavingOutASwitchedOnService(t *testing.T) {
 	}
 }
 
+// TestModelUserNeverReachesTheShell: a user a model drafts that is more than
+// a numeric identity blocks the plan, and the folder commands in DEPLOY.md
+// carry it as one quoted word.
+func TestModelUserNeverReachesTheShell(t *testing.T) {
+	const drafted = "0:$(touch model-ran)"
+	dependencies := testDependencies(t, &scriptedDocker{})
+	dependencies.Config.Profile.Storage.Style, dependencies.Config.Profile.Storage.BasePath = config.StorageBind, "/srv/docker"
+	dependencies.Assistant = llm.NewAssistant(&scriptedModel{change: func(plan *ir.IR) {
+		for index := range plan.Services {
+			plan.Services[index].User = drafted
+		}
+	}}, "configured", 60000)
+	options := testOptions()
+	options.Engine, options.RunSandbox = EngineModel, false
+	result, err := Generate(context.Background(), dependencies, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := slices.ContainsFunc(result.Report.Findings, func(finding policy.Finding) bool {
+		return finding.Rule == "P5" && finding.Severity == policy.Deny
+	})
+	if !denied || !result.Report.Blocked() {
+		t.Fatalf("the drafted user did not block the plan: %+v", result.Report.Findings)
+	}
+	deploy := load(t, dependencies, "miniflux").Generation.DeployMD
+	quoted := "sudo chown -- '" + drafted + "' /srv/docker/"
+	if !strings.Contains(deploy, quoted) || strings.Contains(deploy, " "+drafted+" ") {
+		t.Fatalf("DEPLOY.md does not carry the drafted user as one quoted word:\n%s", deploy)
+	}
+}
+
 // TestEditorSaveDropsASecret: a secret removed in the editor stays gone
 // from the store; only other versions keep a secret the plan no longer has.
 func TestEditorSaveDropsASecret(t *testing.T) {

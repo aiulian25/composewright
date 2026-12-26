@@ -13,6 +13,7 @@ import (
 	"github.com/aiulian25/composewright/internal/composefile"
 	"github.com/aiulian25/composewright/internal/images"
 	"github.com/aiulian25/composewright/internal/ir"
+	"github.com/aiulian25/composewright/internal/parallel"
 	"github.com/aiulian25/composewright/internal/policy"
 	"github.com/aiulian25/composewright/internal/store"
 	"github.com/aiulian25/composewright/internal/workspace"
@@ -106,7 +107,9 @@ func CheckImages(ctx context.Context, dependencies Dependencies, name string) ([
 	}
 	input := policyInput(ctx, dependencies, stored.Plan, stored.source(), stored.Options)
 	statuses := make([]ImageStatus, 0, len(stored.Plan.Services))
-	moved, updates := []string{}, map[string]string{}
+	// Each image is looked up once, however many services run it, a few
+	// at a time; the statuses stay in the plan's order.
+	var lookups []imageLookup
 	for _, service := range stored.Plan.Services {
 		image := running[service.Name]
 		status := ImageStatus{Service: service.Name, Image: image.Reference(), Tag: image.Tag, Pinned: image.Digest, State: ImageUnchecked}
@@ -114,42 +117,72 @@ func CheckImages(ctx context.Context, dependencies Dependencies, name string) ([
 			facts := recorded[service.Name]
 			status.Version, status.Created = facts.Labels[images.VersionLabel], facts.Created
 		}
-		if image.Registry == "" || image.Repository == "" {
+		switch {
+		case image.Registry == "" || image.Repository == "":
 			status.Problem = noImage
-			statuses = append(statuses, status)
-			continue
-		}
-		if !policy.RegistryAllowed(image.Reference(), input.AllowRegistries, input.ExtraRegistries, input.RepositoryOwner) {
+		case !policy.RegistryAllowed(image.Reference(), input.AllowRegistries, input.ExtraRegistries, input.RepositoryOwner):
 			status.Problem = outsideAllowlist
-			statuses = append(statuses, status)
-			continue
-		}
-		status.Current, err = inspector.Digest(ctx, image)
-		if err != nil {
-			status.Problem = err.Error()
-			statuses = append(statuses, status)
-			continue
-		}
-		status.State = digestState(status.Pinned, status.Current)
-		if status.State == ImageMoved {
-			moved = append(moved, service.Name)
-		}
-		if !images.Versioned(image.Tag) {
-			statuses = append(statuses, status)
-			continue
-		}
-		tags, err := inspector.Tags(ctx, image)
-		if err != nil {
-			status.Problem = err.Error()
-		}
-		if status.Newer = images.Newer(image.Tag, tags); len(status.Newer) > 0 {
-			status.Newest = status.Newer[len(status.Newer)-1]
-			updates[service.Name] = status.Newest
+		case !slices.ContainsFunc(lookups, func(lookup imageLookup) bool { return lookup.image.TaggedReference() == image.TaggedReference() }):
+			lookups = append(lookups, imageLookup{image: image})
 		}
 		statuses = append(statuses, status)
 	}
+	parallel.Each(ctx, len(lookups), parallel.Requests, func(index int) { lookups[index].ask(ctx, inspector) })
+	moved, updates := []string{}, map[string]string{}
+	for index := range statuses {
+		status := &statuses[index]
+		found := slices.IndexFunc(lookups, func(lookup imageLookup) bool {
+			return lookup.image.TaggedReference() == running[status.Service].TaggedReference()
+		})
+		if status.Problem != "" || found < 0 {
+			continue
+		}
+		lookups[found].fill(status)
+		if status.State == ImageMoved {
+			moved = append(moved, status.Service)
+		}
+		if status.Newest != "" {
+			updates[status.Service] = status.Newest
+		}
+	}
 	details := map[string]any{"generation": stored.Generation.ID, "moved": moved, "newest": updates}
 	return statuses, dependencies.Workspace.Store.Audit(ctx, dependencies.Workspace.Actor, store.ActionCheckImages, stored.Project.ID, details)
+}
+
+// imageLookup is what a registry says of one image: the digest its tag
+// names now and, for a versioned tag, the tags of its repository.
+type imageLookup struct {
+	image     ir.Image
+	digest    string
+	digestErr error
+	tags      []string
+	tagsErr   error
+}
+
+func (lookup *imageLookup) ask(ctx context.Context, inspector *images.Inspector) {
+	if lookup.digest, lookup.digestErr = inspector.Digest(ctx, lookup.image); lookup.digestErr != nil || !images.Versioned(lookup.image.Tag) {
+		return
+	}
+	lookup.tags, lookup.tagsErr = inspector.Tags(ctx, lookup.image)
+}
+
+// fill puts what the registry said into a service's status.
+func (lookup *imageLookup) fill(status *ImageStatus) {
+	if lookup.digestErr != nil {
+		status.Problem = lookup.digestErr.Error()
+		return
+	}
+	status.Current = lookup.digest
+	status.State = digestState(status.Pinned, status.Current)
+	if !images.Versioned(lookup.image.Tag) {
+		return
+	}
+	if lookup.tagsErr != nil {
+		status.Problem = lookup.tagsErr.Error()
+	}
+	if status.Newer = images.Newer(lookup.image.Tag, lookup.tags); len(status.Newer) > 0 {
+		status.Newest = status.Newer[len(status.Newer)-1]
+	}
 }
 
 // runningImages are the images the latest compose.yaml runs, by service: the

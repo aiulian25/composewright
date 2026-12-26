@@ -116,7 +116,9 @@ func TestOpenSourceReadsEachKindOfSource(t *testing.T) {
 		{name: "gitlab.com runs GitLab", source: "https://gitlab.com/acme/notes", wantError: "gitlab.com/api/v4/projects/acme%2Fnotes/releases", refused: true},
 		{name: "github.com runs GitHub", source: "https://github.com/acme/notes", wantError: "api.github.com/repos/acme/notes/releases/latest", refused: true},
 		{name: "another host is asked", source: "https://git.example.com/acme/notes", wantError: "git.example.com/api/v1/version", refused: true},
-		{name: "a GitLab subgroup", source: "https://gitlab.com/acme/tools/notes", wantError: "only https://<host>/<owner>/<repository> URLs"},
+		{name: "a GitLab subgroup", source: "https://gitlab.com/acme/tools/notes", wantError: "gitlab.com/api/v4/projects/acme%2Ftools%2Fnotes/releases", refused: true},
+		{name: "nested groups on a Gitea host", source: host.server.URL + "/acme/tools/notes", wantError: "runs Gitea, whose repositories are <owner>/<name>"},
+		{name: "a link that is no repository page", source: "ftp://codeberg.org/acme/notes", wantError: "only https://<host>/<owner>/<repository> URLs"},
 		{name: "offline", source: "https://codeberg.org/acme/notes", offline: true, wantError: "fetching from codeberg.org needs network access"},
 	}
 	for _, testCase := range cases {
@@ -180,5 +182,39 @@ func TestRegenerationPinsCodeHostsToTheStoredCommit(t *testing.T) {
 		if err != nil || (options.Ref == forgeCommit) != pinned {
 			t.Errorf("%s: ref %q, %v; pinned to the commit: %v", kind, options.Ref, err, pinned)
 		}
+	}
+}
+
+// TestNormalizeSource: a pasted link is stored as its repository's one
+// link, the tag or commit it names becomes the ref unless one was given, a
+// link that is no repository stops the run with what to give instead and
+// without repeating a password in it, and a folder is left as it is.
+func TestNormalizeSource(t *testing.T) {
+	cases := []struct {
+		source, ref         string
+		wantSource, wantRef string
+	}{
+		{"https://www.github.com/miniflux/v2.git/?tab=readme-ov-file#install", "", "https://github.com/miniflux/v2", ""},
+		{"https://github.com/miniflux/v2/issues/12", "", "https://github.com/miniflux/v2", ""},
+		{"https://github.com/miniflux/v2/releases/tag/2.2.6", "", "https://github.com/miniflux/v2", "2.2.6"},
+		{"https://github.com/miniflux/v2/releases/tag/2.2.6", "main", "https://github.com/miniflux/v2", "main"},
+		{"https://gitlab.com/group/sub/project/-/tree/develop", "", "https://gitlab.com/group/sub/project", "develop"},
+		{"https://github.com/miniflux/v2/tree/main/packaging?plain=1", "", "https://github.com/miniflux/v2/tree/main/packaging", ""},
+		{minifluxFiles, "", minifluxFiles, ""},
+	}
+	for _, testCase := range cases {
+		options := Options{Source: testCase.source, Ref: testCase.ref}
+		if err := normalizeSource(&options); err != nil || options.Source != testCase.wantSource || options.Ref != testCase.wantRef {
+			t.Errorf("%s: source %q, ref %q, %v; want %q, %q", testCase.source, options.Source, options.Ref, err, testCase.wantSource, testCase.wantRef)
+		}
+	}
+	refused := Options{Source: "https://someone:hunter2@github.com/miniflux/v2"}
+	_, err := Generate(context.Background(), Dependencies{Config: config.Default()}, refused)
+	if err == nil || !strings.Contains(err.Error(), "cannot be read as a repository") || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("a link with a password: %v", err)
+	}
+	if _, err := Generate(context.Background(), Dependencies{Config: config.Default()}, Options{Source: "https://hub.docker.com/r/miniflux/miniflux"}); err == nil ||
+		!strings.Contains(err.Error(), "Docker Hub") {
+		t.Fatalf("an image page: %v", err)
 	}
 }

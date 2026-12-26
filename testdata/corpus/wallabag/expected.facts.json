@@ -1,5 +1,7 @@
 {
   "files": [
+    ".github/workflows/publish.yml",
+    ".github/workflows/test.yml",
     "Dockerfile",
     "README.md",
     "root/etc/wallabag/parameters.template.yml"

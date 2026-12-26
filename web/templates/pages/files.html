@@ -27,7 +27,7 @@
   <div class="card-head"><h2 id="deploy-title">{{template "icon-deploy"}}Deploy</h2><span class="note">{{.Carried}}</span></div>
   <div class="card-body deploy-steps">
     {{if .Saved}}
-    <p class="deploy-step" role="status"><span class="step-mark step-done">{{template "icon-check"}}</span><span class="strong">Saved</span><span class="mono">{{.Saved}}</span></p>
+    <p class="deploy-step" role="status"><span class="step-mark step-done">{{template "icon-check"}}</span><span class="strong">Saved, not started</span><span class="mono">{{.Saved}}</span></p>
     {{else}}
     <p class="deploy-step"><span class="step-mark step-next">1</span><span class="strong">Save the files</span><span class="muted">to a folder on this machine</span></p>
     {{if .Choosing}}
@@ -68,6 +68,25 @@
     {{end}}
     <p class="muted small">{{if .Arcane}}Arcane gets a .env.example; the secrets stay here.{{if .SecretFiles}} The stack also reads {{range $index, $file := .SecretFiles}}{{if $index}}, {{end}}<span class="mono">{{$file}}</span>{{end}} beside compose.yaml: create them in its folder before it starts.{{end}}{{else}}The .env is written with mode 0600; it holds the real secrets{{if .SecretFiles}}, and so do {{range $index, $file := .SecretFiles}}{{if $index}}, {{end}}<span class="mono">{{$file}}</span>{{end}}, written with mode 0600 in a 0700 folder{{end}}.{{end}}</p>
     {{end}}
+    {{if and .Outcome.Files (not .Choosing)}}
+    <details class="outcome"{{if or .Outcome.HostAsked .Replace}} open{{end}}>
+      <summary>{{if .Saved}}What was written and what starting it gives{{else}}What this writes and what starting it gives{{end}}</summary>
+      <ul class="notes">{{range .Outcome.Checks}}<li><span class="chip{{if eq .Tone "ok"}} chip-ok{{else if eq .Tone "danger"}} chip-danger{{else if eq .Tone "warn"}} chip-warn{{end}}">{{if eq .Tone "ok"}}ok{{else if eq .Tone "danger"}}problem{{else if eq .Tone "warn"}}note{{else}}not checked{{end}}</span> {{.Text}}</li>{{end}}</ul>
+      {{if not .Outcome.HostAsked}}<p class="small"><a href="/projects/{{.Project.Name}}/files?check&amp;location={{.Location}}&amp;custom={{.Custom}}&amp;folder={{.Folder}}">Ask the Docker host about its networks and a running stack of this name</a></p>{{end}}
+      <div class="table-scroll">
+        <table class="table">
+          <tbody>
+            <tr><th scope="row">Files</th><td class="mono">{{range .Outcome.Files}}<div>{{.Path}}{{if .Exists}} <span class="chip chip-warn">exists</span>{{end}}</div>{{end}}</td></tr>
+            <tr><th scope="row">Mounts</th><td class="mono">{{range .Outcome.Mounts}}<div>{{.}}</div>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+            <tr><th scope="row">Networks joined</th><td class="mono">{{range .Outcome.ExternalNetworks}}<div>{{.}} <span class="chip">must exist</span></div>{{end}}{{range .Outcome.Networks}}<div>{{.}} <span class="chip">made by the stack</span></div>{{end}}{{if and (not .Outcome.ExternalNetworks) (not .Outcome.Networks)}}<span class="muted">the stack's own default network</span>{{end}}</td></tr>
+            <tr><th scope="row">Ports published</th><td class="mono">{{range .Outcome.Ports}}<div>{{.}}</div>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+            <tr><th scope="row">Opened at</th><td class="mono">{{if .Outcome.URL}}{{.Outcome.URL}}{{else}}<span class="muted">no address; see DEPLOY.md</span>{{end}}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted small">Saving writes these files and nothing else: it starts nothing, and a stack already running from this folder keeps running as it was until you restart it yourself.</p>
+    </details>
+    {{end}}
     <hr class="divider">
     <p class="deploy-step"><span class="step-mark{{if .Saved}} step-next{{end}}">2</span><span class="strong">Start it</span><span class="muted">{{if .Saved}}on this machine{{else}}once the files are saved{{end}}</span></p>
     {{if .Arcane}}
@@ -104,6 +123,7 @@
       </tbody>
     </table>
   </div>
+  {{if gt .History.Pages 1}}<div class="card-foot"><span class="muted small">Page {{.History.Page}} of {{.History.Pages}} · {{.History.Total}} in all</span>{{if .History.Newer}}<a class="button button-small" href="{{.History.Newer}}">Newer</a>{{end}}{{if .History.Older}}<a class="button button-small" href="{{.History.Older}}">Older</a>{{end}}</div>{{end}}
 </section>
 <textarea id="compose-source" hidden readonly>{{.ComposeText}}</textarea>
 <form id="reveal-form" method="post" action="/projects/{{.Project.Name}}/reveal">

@@ -105,7 +105,7 @@ func (server *Server) page(request *http.Request, current *visit, title string) 
 	if request.URL.Path == "/projects" {
 		page.ProjectFilter = readProjectFilter(request)
 	}
-	page.Engine, page.Status = server.engineMenu(), server.statusBar(request.Context())
+	page.Engine, page.Status = server.engineMenu(), server.statusBar()
 	return page
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/aiulian25/composewright/internal/config"
 	"github.com/aiulian25/composewright/internal/doctor"
 	"github.com/aiulian25/composewright/internal/netguard"
+	"github.com/aiulian25/composewright/internal/pipeline"
 	"github.com/aiulian25/composewright/internal/release"
 	"github.com/aiulian25/composewright/internal/sandbox"
 	"github.com/aiulian25/composewright/internal/store"
@@ -24,6 +25,7 @@ import (
 // profile.yaml as profile import and export do.
 
 const (
+	doneFollowed       = "followed"
 	sectionMaintenance = "maintenance"
 	keysCommand        = "composewright keys status"
 	doneQuery          = "done"
@@ -52,6 +54,7 @@ var (
 		doneImported:      "The profile is imported.",
 		doneGitHubStored:  "The GitHub token is stored.",
 		doneGitHubRemoved: "The GitHub token is removed.",
+		doneFollowed:      "The profile follows your existing setup in the settings you ticked.",
 	}
 	checkTones = map[string]string{doctor.StatusOK: toneOk, doctor.StatusWarn: toneWarn, doctor.StatusFail: toneDanger}
 )
@@ -68,6 +71,8 @@ type maintenanceView struct {
 	Version    string
 	Update     *updateCheck
 	Checks     []checkRow
+	// Speed is how long runs and their stages take, over the newest runs.
+	Speed []pipeline.StageStats
 }
 
 type retiredKey struct {
@@ -101,6 +106,9 @@ func (server *Server) maintenanceView(ctx context.Context, state settingsState) 
 	}
 	for _, check := range state.checks {
 		view.Checks = append(view.Checks, checkRow{Check: check, Tone: checkTones[check.Status]})
+	}
+	if view.Speed, err = pipeline.Stats(ctx, server.workspace().Store); err != nil {
+		return maintenanceView{}, err
 	}
 	return view, nil
 }
@@ -203,6 +211,9 @@ func (server *Server) runDoctor(writer http.ResponseWriter, request *http.Reques
 	loaded := server.loadedConfig()
 	state := settingsState{shown: sectionMaintenance, status: http.StatusOK, configuration: loaded.Config}
 	state.checks = server.doctorChecks(request.Context(), loaded)
+	// Running the checks is asking for Docker's state now: the status bar
+	// shows what this found, not what it knew before.
+	server.status.checkNow(request.Context())
 	return server.renderSettings(writer, request, current, state)
 }
 

@@ -11,21 +11,60 @@
       "name": "gitea",
       "role": "app",
       "image": {
-        "registry": "",
-        "repository": "",
-        "tag": "",
+        "registry": "ghcr.io",
+        "repository": "go-gitea/gitea",
+        "tag": "latest",
         "digest": "",
         "provenance": {
-          "source": "default",
-          "source_ref": "",
-          "confidence": "low"
+          "source": "ci_workflow",
+          "source_ref": ".github/workflows/release-nightly.yml:95",
+          "confidence": "medium"
         }
       },
       "command": [],
       "entrypoint": [],
       "env": [],
-      "ports": [],
-      "volumes": [],
+      "ports": [
+        {
+          "container": 22,
+          "protocol": "tcp",
+          "publish": true,
+          "host_port": 0,
+          "description": "",
+          "provenance": {
+            "source": "dockerfile",
+            "source_ref": "Dockerfile:49",
+            "confidence": "medium"
+          }
+        },
+        {
+          "container": 3000,
+          "protocol": "tcp",
+          "publish": true,
+          "host_port": 0,
+          "description": "",
+          "provenance": {
+            "source": "dockerfile",
+            "source_ref": "Dockerfile:49",
+            "confidence": "medium"
+          }
+        }
+      ],
+      "volumes": [
+        {
+          "name": "data",
+          "container_path": "/data",
+          "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
+          "provenance": {
+            "source": "dockerfile",
+            "source_ref": "Dockerfile:82",
+            "confidence": "medium"
+          }
+        }
+      ],
       "depends_on": [],
       "healthcheck": {
         "test": [],
@@ -65,9 +104,9 @@
       },
       "notes": [],
       "provenance": {
-        "source": "default",
-        "source_ref": "",
-        "confidence": "low"
+        "source": "ci_workflow",
+        "source_ref": ".github/workflows/release-nightly.yml:95",
+        "confidence": "medium"
       }
     }
   ],
@@ -122,18 +161,16 @@
   "config_files": [],
   "needs": [],
   "probe": {
-    "service": "",
-    "port": 0,
-    "path": "",
+    "service": "gitea",
+    "port": 22,
+    "path": "/",
     "expect": []
   },
   "post_install_notes": [],
-  "confidence": "low",
+  "confidence": "medium",
   "evidence": [],
   "suspicious_instructions": [],
   "unfilled": [
-    "services.0.image",
-    "services.0.healthcheck",
-    "services.0.ports"
+    "services.0.healthcheck"
   ]
 }

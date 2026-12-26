@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:5006
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep actual-server`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep actual-server`); `docker compose down -v` deletes them: actual-data.
 
 ## Optional settings
 

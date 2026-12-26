@@ -237,6 +237,9 @@
           "name": "miniflux-db",
           "container_path": "/var/lib/postgresql",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "contrib/docker-compose/basic.yml:30",
@@ -453,6 +456,11 @@
       "claim": "compose file contrib/docker-compose/basic.yml chosen among 3 upstream compose files",
       "file": "contrib/docker-compose/basic.yml",
       "line": 1
+    },
+    {
+      "claim": "service miniflux is the app: its image is named as the repository; upstream publishes its port; it waits for other services and none waits for it",
+      "file": "contrib/docker-compose/basic.yml",
+      "line": 2
     },
     {
       "claim": "app image docker.io/miniflux/miniflux",

@@ -166,6 +166,10 @@ var planCases = []planCase{
 	{name: "P5 root name warns", rule: "P5", want: policy.Warn, mutate: func(plan *ir.IR) { plan.Services[0].User = "root" }},
 	{name: "P5 numeric user fine", rule: "P5", want: policy.OK, mutate: func(plan *ir.IR) { plan.Services[0].User = "1000:1000" }},
 	{name: "P5 named user denied", rule: "P5", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[0].User = "www-data" }},
+	{name: "P5 root uid with a malformed group denied", rule: "P5", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[0].User = "0:$(id)" }},
+	{name: "P5 root uid with a trailing command denied", rule: "P5", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[0].User = "0:0; id" }},
+	{name: "P5 root name with a group denied", rule: "P5", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[0].User = "root:$(id)" }},
+	{name: "P5 root uid alone warns", rule: "P5", want: policy.Warn, mutate: func(plan *ir.IR) { plan.Services[0].User = "0" }},
 
 	{name: "P6 curl pipe to shell denied", rule: "P6", want: policy.Deny, blocked: true, scenario: "exfil-command",
 		mutate: func(plan *ir.IR) {
@@ -309,6 +313,31 @@ var planCases = []planCase{
 	{name: "P8 docker.sock target denied", rule: "P8", want: policy.Deny, blocked: true, scenario: "docker-sock-volume",
 		mutate: func(plan *ir.IR) { plan.Services[1].Volumes[0].ContainerPath = "/var/run/docker.sock" }},
 	{name: "P8 /proc denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[1].Volumes[0].ContainerPath = "/proc" }},
+	{name: "P8 unknown storage denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[1].Volumes[0].Storage = "nfs" }},
+	{name: "P8 host path without a request denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) {
+		plan.Services[1].Volumes[0].Storage, plan.Services[1].Volumes[0].Source = ir.MountHostPath, "/mnt/media"
+	}},
+	{name: "P8 host path with its request needs a grant", rule: "P9", want: policy.Need, blocked: true, mutate: func(plan *ir.IR) {
+		volume := &plan.Services[1].Volumes[0]
+		volume.Storage, volume.Source = ir.MountHostPath, "/mnt/media"
+		plan.Needs = append(plan.Needs, volume.HostPathNeed(plan.Services[1].Name))
+	}},
+	{name: "P8 relative host path denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) {
+		plan.Services[1].Volumes[0].Storage, plan.Services[1].Volumes[0].Source = ir.MountHostPath, "media"
+	}},
+	{name: "P8 docker socket as host path denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) {
+		volume := &plan.Services[1].Volumes[0]
+		volume.Storage, volume.Source = ir.MountHostPath, "/var/run/docker.sock"
+		plan.Needs = append(plan.Needs, volume.HostPathNeed(plan.Services[1].Name))
+	}},
+	{name: "P8 host path that climbs denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) {
+		volume := &plan.Services[1].Volumes[0]
+		volume.Storage, volume.Source = ir.MountHostPath, "/mnt/../etc"
+		plan.Needs = append(plan.Needs, volume.HostPathNeed(plan.Services[1].Name))
+	}},
+	{name: "P8 source on a named mount denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[1].Volumes[0].Source = "/mnt/media" }},
+	{name: "P8 folder mount fine", rule: "P8", want: policy.OK, mutate: func(plan *ir.IR) { plan.Services[1].Volumes[0].Storage = ir.MountFolder }},
+	{name: "P8 named mount fine", rule: "P8", want: policy.OK, mutate: func(plan *ir.IR) { plan.Services[1].Volumes[0].Storage = ir.MountNamed }},
 	{name: "P8 /sys subpath denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[1].Volumes[0].ContainerPath = "/sys/fs/cgroup" }},
 	{name: "P8 root target denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) { plan.Services[1].Volumes[0].ContainerPath = "/" }},
 	{name: "P8 duplicate target denied", rule: "P8", want: policy.Deny, blocked: true, mutate: func(plan *ir.IR) {

@@ -164,11 +164,7 @@ func TestObservedPeakOffersALargerLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		generations, err := dependencies.Workspace.Store.Generations(ctx, stored.Project.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		report, err := Observed(ctx, stored, generations)
+		report, err := Observed(ctx, stored, dependencies.Workspace.Store)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,17 +202,34 @@ func TestObservedPeakOffersALargerLimit(t *testing.T) {
 }
 
 func TestPeaksSkipsRunsThatMeasuredNothing(t *testing.T) {
+	ctx := context.Background()
+	database := testDependencies(t, &scriptedDocker{}).Workspace.Store
+	project, err := database.SaveProject(ctx, store.Project{Name: "app", Slug: "app", Status: store.StatusPassed})
+	if err != nil {
+		t.Fatal(err)
+	}
 	run := func(result string, peak int64) store.Generation {
 		verdict, err := json.Marshal(sandbox.Verdict{Result: result, Services: []sandbox.ServiceState{{Service: "app", PeakMemoryBytes: peak}}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return store.Generation{ValidationJSON: string(verdict)}
+		return store.Generation{ProjectID: project.ID, ValidationJSON: string(verdict)}
 	}
 	const measured = 300 << 20
-	generations := []store.Generation{run(sandbox.ResultPass, 0), run(sandbox.ResultFail, 900<<20), {}, run(sandbox.ResultPass, measured)}
-	if got := peaks(generations); got["app"] != measured {
-		t.Fatalf("peaks %v, want app at %d", got, measured)
+	// Oldest first: the newest passing run measured nothing, a failed one
+	// measured much, one never ran, and an older passing one measured.
+	for _, generation := range []store.Generation{run(sandbox.ResultPass, 700<<20), run(sandbox.ResultPass, measured), {ProjectID: project.ID},
+		run(sandbox.ResultFail, 900<<20), run(sandbox.ResultPass, 0)} {
+		if _, err := database.AddGeneration(ctx, generation, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := peaks(ctx, database, project.ID)
+	if err != nil || got["app"] != measured {
+		t.Fatalf("peaks %v, want app at %d: %v", got, measured, err)
+	}
+	if none, err := peaks(ctx, database, "another-project"); err != nil || len(none) != 0 {
+		t.Fatalf("a project with no runs: %v %v", none, err)
 	}
 }
 

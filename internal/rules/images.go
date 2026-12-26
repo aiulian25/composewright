@@ -14,6 +14,7 @@ const (
 	healthcheckNone = "NONE"
 	userSeparator   = ":"
 	rootUID         = "0"
+	labelledAppNote = "the image of %s is labelled as built from this repository; if %s is the main service, name it as such"
 )
 
 // ImageKey identifies an image the way verification results are keyed.
@@ -42,6 +43,7 @@ func ApplyImages(plan *ir.IR, inspected map[string]images.Metadata, upstream str
 		imageUser(service, metadata)
 		sourceLabel(plan, service, metadata, upstream)
 	}
+	labelledApp(plan, inspected, upstream)
 	// The image's HEALTHCHECK may name the URL the rules could not see.
 	if service, found := plan.Service(plan.Probe.Service); found {
 		healthcheckProbe(service, &plan.Probe)
@@ -121,6 +123,35 @@ func sourceLabel(plan *ir.IR, service *ir.Service, metadata images.Metadata, ups
 		return
 	}
 	service.Notes = append(service.Notes, fmt.Sprintf("the image's source label says %s, not %s; check it is the official image", metadata.Source, upstream))
+}
+
+// labelledApp says so when the app's image is labelled as another
+// repository's while exactly one other service's image is labelled as this
+// one's: that service is likely the app. An image without a source label
+// says nothing either way.
+func labelledApp(plan *ir.IR, inspected map[string]images.Metadata, upstream string) {
+	app := plan.AppService()
+	if app == nil || upstream == "" {
+		return
+	}
+	fromRepository := func(service *ir.Service) (labelled, matches bool) {
+		source := inspected[ImageKey(service.Image)].Source
+		return source != "", normaliseRepositoryURL(source) == normaliseRepositoryURL(upstream)
+	}
+	if labelled, matches := fromRepository(app); !labelled || matches {
+		return
+	}
+	var likely []string
+	for index := range plan.Services {
+		service := &plan.Services[index]
+		if _, matches := fromRepository(service); matches && service.Role == ir.RoleWorker {
+			likely = append(likely, service.Name)
+		}
+	}
+	if len(likely) != 1 {
+		return
+	}
+	app.Notes = append(app.Notes, fmt.Sprintf(labelledAppNote, likely[0], likely[0]))
 }
 
 func normaliseRepositoryURL(text string) string {

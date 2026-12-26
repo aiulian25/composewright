@@ -5,7 +5,7 @@ Thank you for helping. composewright turns repositories into deployment files th
 ## Set up
 
 - Go 1.26 or later, `make`, GNU grep, and Docker Engine with the Compose plugin 2.24.4 or later for the sandbox tests. `go.mod` names the
-  patched toolchain to build with (`toolchain go1.26.11`); with the default `GOTOOLCHAIN=auto`, an older `go` fetches it once, verified
+  patched toolchain to build with (`go 1.26.12`); with the default `GOTOOLCHAIN=auto`, an older `go` fetches it once, verified
   against the checksum database. A machine that sets `GOTOOLCHAIN=local` needs that release installed.
 - `make tools` installs the pinned linters into `bin/tools`.
 
@@ -14,10 +14,10 @@ Thank you for helping. composewright turns repositories into deployment files th
 `make build` writes the static binary to `bin/composewright` (`CGO_ENABLED=0`, `-trimpath -buildvcs=false`). `make image` builds the container image for this machine (`IMAGE=` names it, `composewright:dev` by default), and `make dev` runs the development container on port 8484 from a fresh build. The image is the only way composewright is distributed; a maintainer manually dispatches `.github/workflows/release.yml` on an existing `vMAJOR.MINOR.PATCH` tag. Pushing a tag alone publishes nothing. The workflow builds a native amd64 OCI candidate with SBOM/provenance, tests and scans it, then copies that archive with digest preservation and signs the index. It never rebuilds after approval by the gates.
 
 The bundled Compose helper is built from checksum-pinned upstream 5.7.0 source
-with `golang.org/x/net` 0.62.0 for CVE-2026-78661 and the patched
+with `golang.org/x/net` 0.64.0, OpenTelemetry 1.47.0 and the patched
 `github.com/klauspost/compress` 1.20.2. It reports
-`5.7.0-composewright.1` to distinguish the patched build; the exact image scans
-must still pass. Docker CLI remains the digest-pinned upstream 29.9.2 binary.
+`5.7.0-composewright.2` to distinguish the patched build; the exact image scans
+must still pass. Docker CLI remains the digest-pinned upstream binary, now 29.10.2.
 
 ## Before every commit
 

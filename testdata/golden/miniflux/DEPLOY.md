@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:8080
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep miniflux`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep miniflux`); `docker compose down -v` deletes them: miniflux-db.
 
 ## After the first start
 

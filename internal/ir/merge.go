@@ -222,6 +222,8 @@ func FromModel(proposal *IR) *IR {
 		}
 		for item := range service.Volumes {
 			service.Volumes[item].Provenance = fromModel(service.Volumes[item].Provenance)
+			// Where data lives, and any host path, are a person's to choose.
+			service.Volumes[item].Storage, service.Volumes[item].Source = "", ""
 		}
 	}
 	for index, entry := range plan.EnvFile {

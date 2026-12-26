@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -52,7 +53,8 @@ func TestSavedEditSurvivesFullValidationQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	var blocked []*job
-	for _, name := range []string{"other-one", "other-two"} {
+	for index := range maxPendingJobs {
+		name := fmt.Sprintf("other-%d", index)
 		started, err := server.jobs.start(jobValidate, name, name, func(ctx context.Context, _ *job) (string, *pipeline.Result, error) {
 			<-ctx.Done()
 			return "", nil, ctx.Err()
@@ -107,7 +109,7 @@ func TestSavedEditSurvivesFullValidationQueue(t *testing.T) {
 	if stale.Code != 409 {
 		t.Fatalf("stale status: %d", stale.Code)
 	}
-	if len(server.jobs.byID) != 2 {
+	if len(server.jobs.byID) != maxPendingJobs {
 		t.Fatal("a refused or already saved edit started an extra job")
 	}
 	// Refused persistence must not create a generation or start another job.

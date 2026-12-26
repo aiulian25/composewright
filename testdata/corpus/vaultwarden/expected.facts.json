@@ -1,6 +1,14 @@
 {
   "files": [
     ".env.template",
+    ".github/workflows/build.yml",
+    ".github/workflows/check-templates.yml",
+    ".github/workflows/hadolint.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/releasecache-cleanup.yml",
+    ".github/workflows/trivy.yml",
+    ".github/workflows/typos.yml",
+    ".github/workflows/zizmor.yml",
     ".hadolint.yaml",
     ".pre-commit-config.yaml",
     "Cargo.toml",
@@ -5157,6 +5165,46 @@
   ],
   "images": [
     {
+      "reference": "ghcr.io/hadolint/hadolint:v2.14.0-debian",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/hadolint.yml",
+        "line": 41
+      }
+    },
+    {
+      "reference": "docker.io/aquasec/trivy-db:2",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/trivy.yml",
+        "line": 43
+      }
+    },
+    {
+      "reference": "ghcr.io/aquasecurity/trivy-db:2",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/trivy.yml",
+        "line": 43
+      }
+    },
+    {
+      "reference": "docker.io/aquasec/trivy-java-db:1",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/trivy.yml",
+        "line": 44
+      }
+    },
+    {
+      "reference": "ghcr.io/aquasecurity/trivy-java-db:1",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/trivy.yml",
+        "line": 44
+      }
+    },
+    {
       "reference": "vaultwarden/server:latest",
       "kind": "compose",
       "location": {
@@ -5353,28 +5401,28 @@
   },
   "file_mentions": [
     {
-      "text": "release.yml",
+      "text": "//img.shields.io/github/actions/workflow/status/dani-garcia/vaultwarden/release.yml",
       "location": {
         "file": "README.md",
         "line": 18
       }
     },
     {
-      "text": "release.yml",
+      "text": "//github.com/dani-garcia/vaultwarden/actions/workflows/release.yml",
       "location": {
         "file": "README.md",
         "line": 18
       }
     },
     {
-      "text": "build.yml",
+      "text": "//img.shields.io/github/actions/workflow/status/dani-garcia/vaultwarden/build.yml",
       "location": {
         "file": "README.md",
         "line": 19
       }
     },
     {
-      "text": "build.yml",
+      "text": "//github.com/dani-garcia/vaultwarden/actions/workflows/build.yml",
       "location": {
         "file": "README.md",
         "line": 19

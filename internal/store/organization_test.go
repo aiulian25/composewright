@@ -172,11 +172,12 @@ func TestOrganizationMigrationPreservesExistingProjects(t *testing.T) {
 	ctx := context.Background()
 	db, path, key := openTestStore(t)
 	a := saveProject(t, db, "alpha")
-	if _, err := db.database.ExecContext(ctx, `DROP TABLE project_organization`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.database.ExecContext(ctx, `DELETE FROM schema_version WHERE version=6`); err != nil {
-		t.Fatal(err)
+	// A database from before the organization metadata has neither it nor
+	// what later migrations added.
+	for _, statement := range []string{`DROP TABLE project_organization`, `DROP TABLE measurements`, `DELETE FROM schema_version WHERE version>=6`} {
+		if _, err := db.database.ExecContext(ctx, statement); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)

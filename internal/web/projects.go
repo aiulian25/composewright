@@ -241,8 +241,10 @@ type projectView struct {
 	Source      string
 	Blocked     bool
 	Generations []generationRow
-	Audit       []store.AuditEntry
-	Running     string
+	// History pages through the generations, a page at a time.
+	History pager
+	Audit   []store.AuditEntry
+	Running string
 	// Checked says Images holds what a check of the images just found.
 	Checked bool
 	Images  []imageRow
@@ -261,7 +263,8 @@ func (server *Server) renderProject(writer http.ResponseWriter, request *http.Re
 		return err
 	}
 	database := server.workspace().Store
-	generations, err := database.Generations(ctx, stored.Project.ID)
+	history := historyPage(request)
+	summaries, total, err := database.GenerationSummaries(ctx, stored.Project.ID, store.HistoryPage, historyOffset(history))
 	if err != nil {
 		return err
 	}
@@ -272,9 +275,10 @@ func (server *Server) renderProject(writer http.ResponseWriter, request *http.Re
 	view := projectView{Project: stored.Project, Tone: statusTones[stored.Project.Status], Source: sourceText(storedSource(stored)),
 		Blocked: stored.Report.Blocked(), Audit: audit, Checked: checked != nil,
 		Images: imageRows(checked, stored.Options.Edited)}
-	for _, generation := range generations {
-		view.Generations = append(view.Generations, generationRowFor(generation))
+	for _, summary := range summaries {
+		view.Generations = append(view.Generations, generationRowFor(summary))
 	}
+	view.History = historyPager(projectURL(stored.Project.Name, ""), history, total)
 	if running, busy := server.jobs.running(stored.Project.Name); busy {
 		view.Running = "/jobs/" + running.ID
 	}
@@ -285,22 +289,21 @@ func (server *Server) renderProject(writer http.ResponseWriter, request *http.Re
 	return server.render(writer, http.StatusOK, "project", page)
 }
 
-func generationRowFor(generation store.Generation) generationRow {
-	row := generationRow{ID: generation.ID, When: generation.CreatedAt.Local().Format(timeLayout), Engine: engineText(generation),
-		Iteration: generation.Iteration, Validation: "not run", Tone: toneNeutral}
-	verdict, tested := pipeline.StoredVerdict(generation)
-	if !tested {
+func generationRowFor(summary store.GenerationSummary) generationRow {
+	row := generationRow{ID: summary.ID, When: summary.CreatedAt.Local().Format(timeLayout), Engine: engineText(summary.Engine, summary.Model),
+		Iteration: summary.Iteration, Validation: "not run", Tone: toneNeutral}
+	if !summary.Tested() {
 		return row
 	}
-	row.Validation, row.Tone, row.Tested = verdict.Result, toneDanger, true
-	if verdict.Passed() {
+	row.Validation, row.Tone, row.Tested = summary.Result, toneDanger, true
+	if summary.Passed() {
 		row.Tone = toneOk
 	}
-	if !verdict.Passed() {
-		row.Detail = verdict.Detail
+	if !summary.Passed() {
+		row.Detail = summary.Detail
 	}
-	if verdict.Reason != "" {
-		row.Validation += " (" + verdict.Reason + ")"
+	if summary.Reason != "" {
+		row.Validation += " (" + summary.Reason + ")"
 	}
 	return row
 }

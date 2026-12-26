@@ -233,7 +233,7 @@ func (stored *Stored) Regeneration(enabled []string, composeFile string) (Option
 	options := Options{SourceRoot: kept.SourceRoot, Name: cmp.Or(kept.Name, project.Name), Engine: kept.Engine, Source: kept.Source, Ref: kept.Ref, Owner: kept.Owner,
 		Upstream: kept.Upstream, ExposeVia: kept.ExposeVia, Networks: kept.Networks, PublicHost: kept.PublicHost, Storage: kept.Storage, ProfileFile: kept.ProfileFile,
 		AllowNeeds: kept.AllowNeeds, AllowRegistries: kept.AllowRegistries, BenignLogPatterns: kept.BenignLogPatterns, EnabledOptional: enabled,
-		ComposeFile: cmp.Or(composeFile, kept.ComposeFile), Ports: kept.Ports, ImageTags: kept.ImageTags, Regenerating: true}
+		ComposeFile: cmp.Or(composeFile, kept.ComposeFile), AppService: kept.AppService, Ports: kept.Ports, Mounts: kept.Mounts, ImageTags: kept.ImageTags, Regenerating: true}
 	if project.SourceKind != fetch.SourceLocal && project.SourceCommit != "" {
 		options.Ref = project.SourceCommit
 	}

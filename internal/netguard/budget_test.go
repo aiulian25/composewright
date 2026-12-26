@@ -42,7 +42,7 @@ func TestResponseBudgets(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: reader, Header: make(http.Header)}, nil
 			})
 			request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://allowed.invalid", nil)
-			response, err := boundedRoundTrip(transport, request, LLM, requestBudgets{test.total, test.idle})
+			response, err := boundedRoundTrip(transport, request, LLM, requestBudgets{test.total, test.idle}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +88,7 @@ func TestSlowLocalStreamSurvivesProgress(t *testing.T) {
 	if err := guard.allow(LLM, request.URL); err != nil {
 		t.Fatal(err)
 	}
-	response, err := boundedRoundTrip(transport, request, LLM, guard.budgets(LLM))
+	response, err := boundedRoundTrip(transport, request, LLM, guard.budgets(LLM), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestRequestBudgetIncludesHeaders(t *testing.T) {
 		<-request.Context().Done()
 		return nil, request.Context().Err()
 	})
-	_, err := boundedRoundTrip(transport, request, SCM, requestBudgets{20 * time.Millisecond, time.Second})
+	_, err := boundedRoundTrip(transport, request, SCM, requestBudgets{20 * time.Millisecond, time.Second}, nil)
 	if !errors.Is(err, ErrRequestDeadline) {
 		t.Fatalf("headers did not respect total budget: %v", err)
 	}

@@ -362,12 +362,13 @@ func (check *checker) user(service *ir.Service, field string) {
 	user := service.User
 	field += ".user"
 	uid, _, _ := strings.Cut(user, ":")
+	wellFormed := user == rootUser || userPattern.MatchString(user)
 	switch {
 	case user == "":
+	case !wellFormed:
+		check.add("P5", Deny, service.Name, field, "user %q must be a numeric uid or uid:gid", user)
 	case user == rootUser || uid == rootUID:
 		check.add("P5", Warn, service.Name, field, "%s runs as root; the image default user is preferred", service.Name)
-	case !userPattern.MatchString(user):
-		check.add("P5", Deny, service.Name, field, "user %q must be a numeric uid or uid:gid", user)
 	}
 }
 
@@ -525,6 +526,7 @@ func (check *checker) volumes(service *ir.Service, field string) {
 			check.add("P8", Deny, service.Name, volumeField, "container path %s is mounted twice", target)
 		}
 		targets[target] = true
+		check.mountStorage(service, volume, volumeField)
 	}
 	for index, entry := range service.Hardening.Tmpfs {
 		tmpfsField := fmt.Sprintf("%s.hardening.tmpfs.%d", field, index)
@@ -584,6 +586,30 @@ func mountTargets(service *ir.Service) []string {
 		targets = append(targets, path.Clean(mountPath))
 	}
 	return targets
+}
+
+// mountStorage is P8 for where a mount's data lives: a known storage; a
+// host path only for a mount that names one, absolute, never a path that
+// hands the host over, and requested as a bind_mount need for exactly that
+// path, which a person grants as any other host access; a folder only
+// when the profile says where folders go.
+func (check *checker) mountStorage(service *ir.Service, volume ir.Volume, field string) {
+	onHost := volume.Storage == ir.MountHostPath
+	source := path.Clean(volume.Source)
+	switch {
+	case volume.Storage != "" && !slices.Contains(ir.MountStorages, volume.Storage):
+		check.add("P8", Deny, service.Name, field, "storage %q must be one of %s", volume.Storage, strings.Join(ir.MountStorages, ", "))
+	case !onHost && volume.Source != "":
+		check.add("P8", Deny, service.Name, field, "%s names the host path %s without being a host_path mount", volume.ContainerPath, volume.Source)
+	case onHost && (!path.IsAbs(volume.Source) || source == "/"):
+		check.add("P8", Deny, service.Name, field, "host path %q must be an absolute path below /", volume.Source)
+	case onHost && (ForbiddenTarget(source) || source != volume.Source):
+		check.add("P8", Deny, service.Name, field, "host path %s is not a folder or file to mount", volume.Source)
+	case onHost && !slices.ContainsFunc(check.input.Plan.Needs, func(need ir.Need) bool { return need.Grant() == volume.HostPathNeed(service.Name).Grant() }):
+		check.add("P8", Deny, service.Name, field, "host path %s is mounted without a bind_mount request for it", volume.Source)
+	case volume.Storage == ir.MountFolder && check.input.Profile.Storage.BasePath == "":
+		check.add("P8", Deny, service.Name, field, "%s is kept in a folder, but profile.storage.base_path says nowhere to put folders", volume.ContainerPath)
+	}
 }
 
 // ForbiddenTarget reports container paths that must never receive a mount.

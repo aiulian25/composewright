@@ -18,9 +18,9 @@
   {{if and .Sandbox (not .Running)}}<span class="muted small push-right">Project <span class="mono">{{.Sandbox}}</span> was removed with its volumes</span>{{end}}
 </div>
 {{range .Job.Notices}}<p class="banner banner-warn" role="status">{{.}}</p>{{end}}
-<section class="banner banner-{{.Tone}} banner-verdict" aria-live="polite" data-job="{{.Events}}?from={{.Job.Events}}" data-job-kind="validate"{{if .Job.Finished}} data-finished{{end}}>
+<section class="banner banner-{{.Tone}} banner-verdict" aria-live="polite" data-job="{{.Events}}?from={{.Job.Events}}" data-job-kind="validate"{{if .Job.Finished}} data-finished{{end}}{{if .Queued}} data-queued{{end}}>
   {{if .Running}}<span class="spinner" aria-hidden="true"></span>{{else if .Passed}}{{template "status-icon" "ok"}}{{else}}{{template "status-icon" "failed"}}{{end}}
-  <span class="banner-text"><span class="strong">{{.Title}}</span><span class="small">{{.Detail}}</span></span>
+  <span class="banner-text"><span class="strong">{{.Title}}</span><span class="small" data-job-detail>{{.Detail}}</span></span>
 </section>
 
 {{if .Steps}}

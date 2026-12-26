@@ -39,6 +39,8 @@
     ".examples/dockerfiles/smb/apache/Dockerfile",
     ".examples/dockerfiles/smb/fpm-alpine/Dockerfile",
     ".examples/dockerfiles/smb/fpm/Dockerfile",
+    ".github/workflows/images.yml",
+    ".github/workflows/update-sh.yml",
     "32/apache/Dockerfile",
     "32/apache/config/autoconfig.php",
     "32/apache/config/redis.config.php",
@@ -15504,7 +15506,7 @@
       }
     },
     {
-      "text": "stack.yml",
+      "text": "//raw.githubusercontent.com/nextcloud/docker/8db861d67f257a3e9ac1790ea06d4e2a7a193a6c/stack.yml",
       "location": {
         "file": "README.md",
         "line": 65

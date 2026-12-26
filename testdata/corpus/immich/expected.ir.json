@@ -83,6 +83,9 @@
           "name": "library",
           "container_path": "/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/docker-compose.yml:21",
@@ -212,6 +215,9 @@
           "name": "model-cache",
           "container_path": "/cache",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/docker-compose.yml:43",
@@ -286,6 +292,9 @@
           "name": "redis-data",
           "container_path": "/data",
           "description": "valkey data",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "sidecar_rule",
             "source_ref": "",
@@ -416,6 +425,9 @@
           "name": "postgres",
           "container_path": "/var/lib/postgresql/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/docker-compose.yml:69",
@@ -1147,6 +1159,11 @@
       "claim": "compose file docker/docker-compose.yml chosen among 4 upstream compose files and 2 compose examples in the docs",
       "file": "docker/docker-compose.yml",
       "line": 1
+    },
+    {
+      "claim": "service immich-server is the app: the documentation names its image; upstream publishes its port; its image name resembles the repository's; it waits for other services and none waits for it",
+      "file": "docker/docker-compose.yml",
+      "line": 13
     },
     {
       "claim": "app image ghcr.io/immich-app/immich-server",

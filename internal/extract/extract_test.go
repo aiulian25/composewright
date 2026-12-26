@@ -800,3 +800,43 @@ func TestBindMountsNameTheRepositoryFile(t *testing.T) {
 		t.Fatalf("repository files %v, want %v", named, want)
 	}
 }
+
+// TestWorkflowImagesAreRead: the images a repository's CI workflows publish
+// are facts, from a folder walked as from a fetched archive; nothing else
+// under .github is read.
+func TestWorkflowImagesAreRead(t *testing.T) {
+	directory := t.TempDir()
+	files := map[string]string{
+		".github/workflows/release.yml":  "jobs:\n  build:\n    steps:\n      - with:\n          images: ghcr.io/acme/storefront\n",
+		".github/ISSUE_TEMPLATE/bug.yml": "image: ghcr.io/acme/not-read\n",
+		".github/dependabot.yml":         "image: ghcr.io/acme/not-read-either\n",
+		"compose.yaml":                   "services:\n  web:\n    image: ghcr.io/acme/storefront:1\n",
+	}
+	for name, content := range files {
+		target := filepath.Join(directory, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	facts, err := Extract(context.Background(), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := slices.ContainsFunc(facts.Images, func(mention ImageMention) bool {
+		return mention.Kind == KindWorkflow && mention.Reference == "ghcr.io/acme/storefront" && mention.Location.File == ".github/workflows/release.yml"
+	})
+	if !published {
+		t.Fatalf("the workflow's image is not among the facts: %+v", facts.Images)
+	}
+	for _, name := range facts.Files {
+		if strings.HasPrefix(name, ".github/") && !strings.HasPrefix(name, ".github/workflows/") {
+			t.Fatalf("%s was read", name)
+		}
+	}
+	if slices.ContainsFunc(facts.Images, func(mention ImageMention) bool { return strings.Contains(mention.Reference, "not-read") }) {
+		t.Fatalf("an image outside the workflows was read: %+v", facts.Images)
+	}
+}

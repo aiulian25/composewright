@@ -29,7 +29,7 @@
     <li class="run-step" data-step="{{.Name}}" data-state="{{.State}}">
       {{template "run-mark"}}
       <span class="run-name">{{.Title}}<span class="visually-hidden" data-step-state>{{.State}}</span></span>
-      <span class="run-detail" data-step-detail>{{.Detail}}{{if .Elapsed}} · {{.Elapsed}}{{end}}</span>
+      <span class="run-detail" data-step-detail data-step-about="{{.About}}">{{.Detail}}{{if .Elapsed}} · {{.Elapsed}}{{end}}</span>
     </li>
     {{end}}
   </ol>

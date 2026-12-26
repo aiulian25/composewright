@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -149,34 +148,27 @@ func resolveTree(location GitHubLocation, explicit string, resolve refResolver) 
 	if len(choices) == 0 {
 		return treeSelection{}, errors.New("tree/blob ref was not found; enter a matching branch, tag or full commit in the link and Reference (--ref)")
 	}
-	var labels []string
+	ambiguous := &AmbiguousRef{}
 	for _, choice := range choices {
-		labels = append(labels, fmt.Sprintf("%s (path %q)", choice.Ref, choice.Path))
+		ambiguous.Choices = append(ambiguous.Choices, RefChoice{Ref: choice.Ref, Path: choice.Path})
 	}
-	return treeSelection{}, fmt.Errorf("ambiguous tree/blob link; choose one in Reference (--ref): %s", strings.Join(labels, "; "))
+	return treeSelection{}, ambiguous
 }
 
 // GitHubSubproject resolves the human URL, then fetches only an immutable
 // commit through the existing guarded archive/sparse path. pinnedRoot is used
 // only on regeneration, when the original URL's split is already recorded.
-func GitHubSubproject(ctx context.Context, guard *netguard.Guard, token string, location GitHubLocation, ref string, pinnedRoot *string) (*Source, error) {
-	resolve := func(ref string) (string, bool, error) {
-		response, err := githubGetAs(ctx, guard, token, repositoryAPI(location.Owner, location.Repository)+"/commits/"+url.PathEscape(ref), "application/vnd.github.sha")
-		if err != nil {
-			return "", false, err
-		}
-		defer response.Body.Close()
-		if response.StatusCode == http.StatusNotFound {
-			return "", false, nil
-		}
-		if err := githubStatus(response, location.Owner, location.Repository); err != nil {
-			return "", false, err
-		}
-		body, err := netguard.ReadBody(response, 128)
-		return strings.TrimSpace(string(body)), true, err
+func GitHubSubproject(ctx context.Context, guard *netguard.Guard, token string, location GitHubLocation, ref string, pinnedRoot *string, retrieval Retrieval) (*Source, error) {
+	list := func(namespace, prefix string) (refListing, error) {
+		return githubRefListing(ctx, guard, token, location, namespace, prefix)
+	}
+	single := func(ref string) (string, bool, error) { return githubCommitOf(ctx, guard, token, location, ref) }
+	resolve := single
+	if len(location.Parts) > 0 {
+		resolve = newRefLookup(location.Parts[0], list, single).resolve
 	}
 	return githubSubproject(location, ref, pinnedRoot, resolve, func(commit string) (*Source, error) {
-		return GitHub(ctx, guard, token, location.Owner, location.Repository, commit)
+		return GitHubBy(ctx, guard, token, location.Owner, location.Repository, commit, retrieval)
 	})
 }
 

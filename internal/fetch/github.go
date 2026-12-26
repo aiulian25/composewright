@@ -3,6 +3,7 @@ package fetch
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -89,6 +90,19 @@ var refPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,200}$`)
 // Without a ref it reads the latest release, whose compose file and README
 // describe the image people pull; the default branch can be ahead of it.
 func GitHub(ctx context.Context, guard *netguard.Guard, token, owner, repository, ref string) (*Source, error) {
+	return GitHubBy(ctx, guard, token, owner, repository, ref, Retrieval{})
+}
+
+// Retrieval is what is known of a repository from an earlier fetch.
+type Retrieval struct {
+	// SparseFirst skips the archive of a repository whose archive was
+	// past the limits before, and reads its files one by one at once.
+	SparseFirst bool
+}
+
+// GitHubBy is GitHub, fetching the way retrieval says the repository
+// needs.
+func GitHubBy(ctx context.Context, guard *netguard.Guard, token, owner, repository, ref string, retrieval Retrieval) (*Source, error) {
 	if ref != "" && !validRef(ref) {
 		return nil, fmt.Errorf(invalidRef, ref)
 	}
@@ -98,6 +112,13 @@ func GitHub(ctx context.Context, guard *netguard.Guard, token, owner, repository
 			return nil, err
 		}
 		ref = release
+	}
+	if retrieval.SparseFirst {
+		// A repository that cannot be read file by file after all is
+		// fetched as any other.
+		if source, err := githubSparse(ctx, guard, token, owner, repository, ref); err == nil {
+			return source, nil
+		}
 	}
 	address := repositoryAPI(owner, repository) + tarballPath
 	if ref != "" {
@@ -127,10 +148,30 @@ func GitHub(ctx context.Context, guard *netguard.Guard, token, owner, repository
 	tooLarge := errors.Is(err, ErrTooLarge)
 	if tooLarge {
 		_ = response.Body.Close()
+		source.Sparse = true
 		source.Note, err = sparse(ctx, guard, token, owner, repository, treeRef(source.Commit, ref), directory)
 	}
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("unpack %s/%s: %w", owner, repository, err), source.Close())
+	}
+	return source, nil
+}
+
+// githubSparse reads a repository's files one by one without asking for
+// its archive first: the commit ref names is asked for, then its files.
+func githubSparse(ctx context.Context, guard *netguard.Guard, token, owner, repository, ref string) (*Source, error) {
+	commit, found, err := githubCommitOf(ctx, guard, token, GitHubLocation{Owner: owner, Repository: repository}, cmp.Or(ref, headRef))
+	if err != nil || !found || !commitPattern.MatchString(commit) {
+		return nil, errors.Join(errors.New("the commit could not be resolved"), err)
+	}
+	directory, err := os.MkdirTemp("", temporaryPattern)
+	if err != nil {
+		return nil, err
+	}
+	source := &Source{Kind: SourceGitHub, URL: CanonicalGitHubURL(owner, repository), Ref: ref, Commit: commit, Owner: owner, Repository: repository,
+		Directory: directory, Sparse: true, cleanup: func() error { return os.RemoveAll(directory) }}
+	if source.Note, err = sparse(ctx, guard, token, owner, repository, commit, directory); err != nil {
+		return nil, errors.Join(err, source.Close())
 	}
 	return source, nil
 }

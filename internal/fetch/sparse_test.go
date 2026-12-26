@@ -18,10 +18,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aiulian25/composewright/internal/extract"
 	"github.com/aiulian25/composewright/internal/fetch"
 	"github.com/aiulian25/composewright/internal/netguard"
+	"github.com/aiulian25/composewright/internal/parallel"
 )
 
 const (
@@ -116,6 +118,13 @@ type fakeGitHub struct {
 	token     string
 	mutex     sync.Mutex
 	asked     []string
+	// resolves makes the fake answer which commit a ref names.
+	resolves bool
+	// fileDelay is how long a file takes to answer; inFlight and
+	// mostInFlight count the file requests open at once.
+	fileDelay    time.Duration
+	inFlight     int
+	mostInFlight int
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -139,6 +148,8 @@ func (fake *fakeGitHub) serve(writer http.ResponseWriter, request *http.Request)
 	switch {
 	case path == repositoryPrefix+"/tarball/"+fakeRef:
 		_, _ = writer.Write(fake.tarball)
+	case path == repositoryPrefix+"/commits/"+fakeRef && fake.resolves:
+		_, _ = writer.Write([]byte(fakeCommit))
 	case strings.HasPrefix(path, repositoryPrefix+treesPath):
 		key := strings.TrimPrefix(request.URL.RequestURI(), repositoryPrefix+treesPath)
 		listing, found := fake.trees[key]
@@ -161,6 +172,20 @@ func (fake *fakeGitHub) serve(writer http.ResponseWriter, request *http.Request)
 }
 
 func (fake *fakeGitHub) file(writer http.ResponseWriter, request *http.Request, name string) {
+	fake.mutex.Lock()
+	fake.inFlight++
+	fake.mostInFlight = max(fake.mostInFlight, fake.inFlight)
+	fake.mutex.Unlock()
+	defer func() {
+		fake.mutex.Lock()
+		fake.inFlight--
+		fake.mutex.Unlock()
+	}()
+	select {
+	case <-time.After(fake.fileDelay):
+	case <-request.Context().Done():
+		return
+	}
 	content, found := fake.files[name]
 	if !found {
 		http.NotFound(writer, request)
@@ -571,5 +596,125 @@ func TestTreeRefPrefersTheCommitThenTheRef(t *testing.T) {
 		if got := fetch.TreeRef(check.commit, check.ref); got != check.want {
 			t.Errorf("TreeRef(%q, %q) = %q, want %q", check.commit, check.ref, got, check.want)
 		}
+	}
+}
+
+// TestTreesAPIDownloadsAFewFilesAtATime: with every file taking a while
+// to answer, the files come a few at a time, never more than the limit at
+// once and each asked for once, in a fraction of the time one after
+// another takes, and what is kept is what a slow fetch keeps.
+func TestTreesAPIDownloadsAFewFilesAtATime(t *testing.T) {
+	const each = 40 * time.Millisecond
+	quick := newFakeGitHub(t)
+	unhurried, err := quick.fetchThrough(tinyTarball, apiHost, rawHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeGitHub(t)
+	fake.fileDelay = each
+	started := time.Now()
+	source, err := fake.fetchThrough(tinyTarball, apiHost, rawHost)
+	took := time.Since(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, got := extractedFiles(t, unhurried), extractedFiles(t, source)
+	if len(want) < parallel.Requests || !slices.Equal(want, got) {
+		t.Fatalf("kept %v, an unhurried fetch %v", got, want)
+	}
+	downloads := 0
+	seen := map[string]int{}
+	fake.mutex.Lock()
+	most := fake.mostInFlight
+	for _, asked := range fake.asked {
+		if strings.HasPrefix(asked, "/"+fakeOwner+"/"+fakeRepository+"/"+fakeCommit+"/") {
+			downloads++
+			seen[asked]++
+		}
+	}
+	fake.mutex.Unlock()
+	for asked, times := range seen {
+		if times != 1 {
+			t.Fatalf("%s was asked for %d times", asked, times)
+		}
+	}
+	if most > parallel.Requests || most < 2 {
+		t.Fatalf("%d downloads at once, want more than one and at most %d", most, parallel.Requests)
+	}
+	if oneByOne := time.Duration(downloads) * each; took > oneByOne*2/3 {
+		t.Fatalf("%d files took %s; one after another takes %s", downloads, took, oneByOne)
+	}
+}
+
+// TestTreesAPIStopsDownloadingAtTheFirstFailure: a file that is not there
+// ends the fetch with its name, and by then nothing is still downloading.
+func TestTreesAPIStopsDownloadingAtTheFirstFailure(t *testing.T) {
+	fake := newFakeGitHub(t)
+	fake.serveFiles(nil)
+	fake.fileDelay = 30 * time.Millisecond
+	delete(fake.files, "README.md")
+	started := time.Now()
+	_, err := fake.fetchThrough(tinyTarball, apiHost, rawHost)
+	if err == nil || !strings.Contains(err.Error(), "README.md is not in github.com/") {
+		t.Fatalf("got %v, want an error naming the missing file", err)
+	}
+	took := time.Since(started)
+	// The count is the server's: it sees a download the fetch gave up on
+	// end a moment after the fetch itself has returned.
+	open := func() int {
+		fake.mutex.Lock()
+		defer fake.mutex.Unlock()
+		return fake.inFlight
+	}
+	for settled := time.Now().Add(fake.fileDelay); open() != 0 && time.Now().Before(settled); time.Sleep(time.Millisecond) {
+	}
+	if open() != 0 {
+		t.Fatalf("%d downloads were still open after the fetch failed", open())
+	}
+	if took > 2*time.Second {
+		t.Fatalf("the failure took %s to come back", took)
+	}
+}
+
+// TestKnownLargeRepositorySkipsItsArchive: a repository whose archive was
+// past the limits before is read file by file at once, without asking for
+// the archive, and gives the files a fetch through the archive gives; when
+// the commit cannot be asked for, it is fetched as any other.
+func TestKnownLargeRepositorySkipsItsArchive(t *testing.T) {
+	throughArchive, err := newFakeGitHub(t).fetchThrough(tinyTarball, apiHost, rawHost)
+	if err != nil || !throughArchive.Sparse {
+		t.Fatalf("the fallback is not marked: %v", err)
+	}
+	fetchBy := func(fake *fakeGitHub) (*fetch.Source, error) {
+		t.Helper()
+		address, _ := url.Parse(fake.server.URL)
+		fetch.PointGitHubAt(t, fake.server.URL, "http://"+rawHost+":"+address.Port(), tinyTarball)
+		guard, err := netguard.New(netguard.Policy{Hosts: map[netguard.Purpose][]string{netguard.SCM: {apiHost, rawHost}},
+			PrivateTargets: []string{address.Host, rawHost + ":" + address.Port()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := fetch.GitHubBy(context.Background(), guard, "", fakeOwner, fakeRepository, fakeRef, fetch.Retrieval{SparseFirst: true})
+		if source != nil {
+			t.Cleanup(func() { _ = source.Close() })
+		}
+		return source, err
+	}
+	fake := newFakeGitHub(t)
+	fake.resolves = true
+	source, err := fetchBy(fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fake.askedFor("/tarball/") {
+		t.Fatalf("the archive was asked for again: %v", fake.asked)
+	}
+	if want, got := extractedFiles(t, throughArchive), extractedFiles(t, source); !slices.Equal(want, got) || source.Commit != fakeCommit || !source.Sparse {
+		t.Fatalf("kept %v at %s, a fetch through the archive %v", got, source.Commit, want)
+	}
+	unresolved := newFakeGitHub(t)
+	fallen, err := fetchBy(unresolved)
+	if err != nil || !unresolved.askedFor("/tarball/") || !slices.Equal(extractedFiles(t, fallen), extractedFiles(t, throughArchive)) {
+		t.Fatalf("a repository whose commit cannot be asked for: %v", err)
 	}
 }

@@ -1,5 +1,15 @@
 {
   "files": [
+    ".github/workflows/build-and-publish.yml",
+    ".github/workflows/codespell.yml",
+    ".github/workflows/dockerhub-description.yml",
+    ".github/workflows/editorconfig.yml",
+    ".github/workflows/housekeeping.yml",
+    ".github/workflows/merge-conflict.yml",
+    ".github/workflows/shellcheck.yml",
+    ".github/workflows/stale.yml",
+    ".github/workflows/stale_pr.yml",
+    ".github/workflows/sync-back-to-dev.yml",
     "README.md",
     "examples/docker-compose-caddy-proxy.yml",
     "src/Dockerfile"

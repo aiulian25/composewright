@@ -212,7 +212,7 @@ func (application *app) runServe(ctx context.Context, listen string, trustedProx
 	}
 	server, err := web.New(web.Options{Loaded: loaded, Flags: config.Flags{ConfigFile: application.global.configFile, DataDir: application.global.dataDir},
 		Workspace: opened, Version: application.build.Version, Listen: listen, TrustedProxies: proxies, SetupToken: token,
-		Connect: pipeline.Connect, Habits: doctor.LookupHabits, Sweep: sandbox.Sweep, Logger: application.logger})
+		Connect: pipeline.Connect, Habits: doctor.LookupHabits, Convention: doctor.LookupConvention, HostCheck: doctor.LookupHostCheck, Sweep: sandbox.Sweep, Logger: application.logger})
 	if err != nil {
 		return err
 	}

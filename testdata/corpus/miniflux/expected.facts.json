@@ -1,5 +1,14 @@
 {
   "files": [
+    ".github/workflows/build_binaries.yml",
+    ".github/workflows/codeberg_mirror.yml",
+    ".github/workflows/codeql-analysis.yml",
+    ".github/workflows/debian_packages.yml",
+    ".github/workflows/docker.yml",
+    ".github/workflows/linters.yml",
+    ".github/workflows/rpm_packages.yml",
+    ".github/workflows/stale.yml",
+    ".github/workflows/tests.yml",
     ".golangci.yml",
     "README.md",
     "client/README.md",
@@ -1276,6 +1285,14 @@
     }
   ],
   "images": [
+    {
+      "reference": "codeberg.org/miniflux/v2.git",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/codeberg_mirror.yml",
+        "line": 23
+      }
+    },
     {
       "reference": "miniflux/miniflux:latest",
       "kind": "compose",

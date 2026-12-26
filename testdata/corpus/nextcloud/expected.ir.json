@@ -70,6 +70,9 @@
           "name": "db",
           "container_path": "/var/lib/postgresql",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "stack.yml:8",
@@ -215,6 +218,9 @@
           "name": "nextcloud",
           "container_path": "/var/www/html",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "stack.yml:20",
@@ -296,6 +302,9 @@
           "name": "nextcloud",
           "container_path": "/var/www/html",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "stack.yml:33",
@@ -609,6 +618,11 @@
       "claim": "compose file stack.yml chosen among 9 upstream compose files and 3 compose examples in the docs",
       "file": "stack.yml",
       "line": 1
+    },
+    {
+      "claim": "service app is the app: the documentation names its image; upstream publishes its port; its image name resembles the repository's; it waits for other services and none waits for it",
+      "file": "stack.yml",
+      "line": 14
     },
     {
       "claim": "app image docker.io/library/nextcloud",

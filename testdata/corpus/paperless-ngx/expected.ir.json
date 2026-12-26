@@ -30,6 +30,9 @@
           "name": "redisdata",
           "container_path": "/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/compose/docker-compose.sqlite.yml:29",
@@ -161,6 +164,9 @@
           "name": "data",
           "container_path": "/usr/src/paperless/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/compose/docker-compose.sqlite.yml:38",
@@ -171,6 +177,9 @@
           "name": "media",
           "container_path": "/usr/src/paperless/media",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/compose/docker-compose.sqlite.yml:39",
@@ -181,6 +190,9 @@
           "name": "export",
           "container_path": "/usr/src/paperless/export",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/compose/docker-compose.sqlite.yml:40",
@@ -191,6 +203,9 @@
           "name": "consume",
           "container_path": "/usr/src/paperless/consume",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "docker/compose/docker-compose.sqlite.yml:41",
@@ -599,6 +614,11 @@
       "claim": "compose file docker/compose/docker-compose.sqlite.yml chosen among 8 upstream compose files",
       "file": "docker/compose/docker-compose.sqlite.yml",
       "line": 1
+    },
+    {
+      "claim": "service webserver is the app: its image is named as the repository; the documentation names its image; upstream publishes its port; it waits for other services and none waits for it",
+      "file": "docker/compose/docker-compose.sqlite.yml",
+      "line": 30
     },
     {
       "claim": "app image ghcr.io/paperless-ngx/paperless-ngx",

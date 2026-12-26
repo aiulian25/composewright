@@ -43,6 +43,9 @@
           "name": "navidrome_data",
           "container_path": "/data",
           "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
           "provenance": {
             "source": "compose",
             "source_ref": "contrib/docker-compose/docker-compose.yml:17",
@@ -113,6 +116,11 @@
       "claim": "compose file contrib/docker-compose/docker-compose.yml chosen among 3 upstream compose files",
       "file": "contrib/docker-compose/docker-compose.yml",
       "line": 1
+    },
+    {
+      "claim": "service navidrome is the app: upstream publishes its port; it is named as the repository; its image name resembles the repository's",
+      "file": "contrib/docker-compose/docker-compose.yml",
+      "line": 8
     },
     {
       "claim": "app image docker.io/deluan/navidrome",

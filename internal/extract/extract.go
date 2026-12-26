@@ -49,11 +49,15 @@ type sourceFile struct {
 // Extract reads the repository at directory. Files are read through os.Root,
 // so a symlink inside a local checkout cannot point extraction elsewhere.
 func Extract(ctx context.Context, directory string) (*Facts, error) {
+	return extractDirectory(ctx, directory, nil)
+}
+
+func extractDirectory(ctx context.Context, directory string, memo *Memo) (*Facts, error) {
 	files, unreadable, err := readFiles(directory)
 	if err != nil {
 		return nil, err
 	}
-	return factsFromFiles(ctx, files, unreadable, &Facts{})
+	return memo.facts(ctx, files, unreadable, &Facts{})
 }
 
 func factsFromFiles(ctx context.Context, files []sourceFile, unreadable []string, facts *Facts) (*Facts, error) {
@@ -177,6 +181,7 @@ func (facts *Facts) readMarkdown(ctx context.Context, file sourceFile, samples [
 	facts.DockerRuns = append(facts.DockerRuns, scan.dockerRuns...)
 	facts.Notes = append(facts.Notes, scan.notes...)
 	facts.FileMentions = append(facts.FileMentions, scan.fileMentions...)
+	facts.ComposeSets = append(facts.ComposeSets, scan.composeSets...)
 	if isReadme(file.relative) {
 		facts.Readmes = append(facts.Readmes, file.relative)
 	}
@@ -313,11 +318,15 @@ func unreadableProblem(unreadable []string) string {
 	return "permission denied, left out: " + named
 }
 
+// skipDirectory leaves out a folder none of whose files would be kept. The
+// folder above the CI workflows is walked, though its own files are not
+// kept: the workflows below it are.
 func skipDirectory(name string) error {
-	if name != "." && fetch.Classify(name+"/probe.yml") == fetch.Skip {
-		return fs.SkipDir
+	aboveWorkflows := strings.HasPrefix(fetch.WorkflowDirectory+"/", name+"/")
+	if name == "." || aboveWorkflows || fetch.Classify(name+"/probe.yml") != fetch.Skip {
+		return nil
 	}
-	return nil
+	return fs.SkipDir
 }
 
 // rootReadme is the README at the repository root, preferring Markdown.

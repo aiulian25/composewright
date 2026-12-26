@@ -5,6 +5,28 @@
     ".agents/skills/homarr-custom-widget/agents/openai.yaml",
     ".agents/skills/mcp-integration/agents/openai.yaml",
     ".env.example",
+    ".github/workflows/autofix.yml",
+    ".github/workflows/bot-auto-merge-reconcile.yml",
+    ".github/workflows/bot-pr-automerge.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/conventions-semantic-pull-requests.yml",
+    ".github/workflows/crowdin-schedule-download.yml",
+    ".github/workflows/crowdin-upload.yml",
+    ".github/workflows/database.yml",
+    ".github/workflows/deployment-beta-release.yml",
+    ".github/workflows/deployment-docker-image.yml",
+    ".github/workflows/deployment-docs.yml",
+    ".github/workflows/deployment-weekly-release.yml",
+    ".github/workflows/docs-update-contributors.yml",
+    ".github/workflows/docs-update-openapi.yml",
+    ".github/workflows/on-pr-prebuilt-debian-validate.yml",
+    ".github/workflows/on-pr-renovate-validate.yml",
+    ".github/workflows/on-release.yml",
+    ".github/workflows/skip-renovate-stability-days.yml",
+    ".github/workflows/update-contributors.yml",
+    ".github/workflows/update-integration-list.yml",
+    ".github/workflows/validate-docs.yml",
+    ".github/workflows/workshop.yml",
     "Dockerfile",
     "apps/docs/README.md",
     "apps/docs/blog/authors.yml",
@@ -4874,6 +4896,30 @@
   ],
   "images": [
     {
+      "reference": "ghcr.io/homarr-labs/homarr-test",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/ci.yml",
+        "line": 49
+      }
+    },
+    {
+      "reference": "ghcr.io/homarr-labs/homarr:v2.3.0",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/on-pr-prebuilt-debian-validate.yml",
+        "line": 33
+      }
+    },
+    {
+      "reference": "ghcr.io/homarr-labs/workshop",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/workshop.yml",
+        "line": 151
+      }
+    },
+    {
       "reference": "ghcr.io/homarr-labs/workshop:latest",
       "kind": "compose",
       "location": {
@@ -4929,49 +4975,49 @@
   },
   "file_mentions": [
     {
-      "text": "docker-compose.yml",
+      "text": "apps/workshop/docker-compose.yml",
       "location": {
         "file": "apps/workshop/README.md",
         "line": 16
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "apps/workshop/docker-compose.yml",
       "location": {
         "file": "apps/workshop/README.md",
         "line": 29
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "apps/workshop/docker-compose.yml",
       "location": {
         "file": "apps/workshop/README.md",
         "line": 36
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "apps/workshop/docker-compose.yml",
       "location": {
         "file": "apps/workshop/README.md",
         "line": 37
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "apps/workshop/docker-compose.yml",
       "location": {
         "file": "apps/workshop/README.md",
         "line": 97
       }
     },
     {
-      "text": "deployment-docker-image.yml",
+      "text": "//github.com/homarr-labs/homarr/actions/workflows/deployment-docker-image.yml",
       "location": {
         "file": "docs/README.md",
         "line": 9
       }
     },
     {
-      "text": "deployment-docker-image.yml",
+      "text": "//github.com/homarr-labs/homarr/actions/workflows/deployment-docker-image.yml",
       "location": {
         "file": "docs/README.md",
         "line": 10

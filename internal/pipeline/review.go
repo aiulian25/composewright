@@ -72,6 +72,8 @@ type Revision struct {
 	Ports map[string]int
 	// Images are new tags by service; each is verified and pinned again.
 	Images map[string]string
+	// Mounts are where to keep single mounts, keyed as Options.Mounts.
+	Mounts map[string]MountChoice
 }
 
 type Variable struct {
@@ -84,6 +86,13 @@ type Variable struct {
 // fetched and no model is asked; images are checked again when the run can
 // reach registries, so a namespace trusted here gets its digests pinned.
 func Revise(ctx context.Context, dependencies Dependencies, name string, revision Revision) (*Result, error) {
+	timed, dependencies := measured(dependencies)
+	result, err := revise(ctx, dependencies, name, revision)
+	timed.record(ctx, dependencies, RunRevise, EngineRules, name, err)
+	return result, err
+}
+
+func revise(ctx context.Context, dependencies Dependencies, name string, revision Revision) (*Result, error) {
 	stored, err := Load(ctx, dependencies.Workspace, name)
 	if err != nil {
 		return nil, err
@@ -103,6 +112,7 @@ func Revise(ctx context.Context, dependencies Dependencies, name string, revisio
 	options.ExposeVia, options.Networks, options.Storage, options.AllowNeeds = revision.ExposeVia, revision.Networks, revision.Storage, revision.AllowNeeds
 	options.AllowRegistries, options.PublicHost = revision.AllowRegistries, revision.PublicHost
 	options.Ports = chosenPorts(stored.Options.Ports, revision.Ports)
+	options.Mounts = chosenMounts(stored.Options.Mounts, revision.Mounts)
 	options.ImageTags = withTags(options.ImageTags, revision.Images)
 	if err := options.Check(); err != nil {
 		return nil, err
@@ -115,14 +125,25 @@ func Revise(ctx context.Context, dependencies Dependencies, name string, revisio
 	if err := revision.apply(result.Plan); err != nil {
 		return nil, err
 	}
+	for _, key := range setMounts(result.Plan, options.Mounts) {
+		if _, asked := revision.Mounts[key]; asked {
+			return nil, fmt.Errorf("%w: %s", ErrUnknownMount, key)
+		}
+		result.Notices = append(result.Notices, fmt.Sprintf(unmatchedMountNote, key))
+	}
 	values, err := revision.values(result.Plan, stored.Values)
 	if err != nil {
 		return nil, err
 	}
 	input := policyInput(ctx, dependencies, result.Plan, result.Source, options)
 	if dependencies.Inspector != nil {
+		leaveNetwork, err := enterImages(ctx, dependencies)
+		if err != nil {
+			return nil, err
+		}
 		result.Inspected, result.Checks = verifyImages(ctx, dependencies.Inspector, result.Plan, input, revision.Images)
-		rules.ApplyImages(result.Plan, result.Inspected, result.Source.URL)
+		leaveNetwork()
+		rules.ApplyImages(result.Plan, result.Inspected, result.Source.RepositoryURL())
 	}
 	result.Plan.Unfilled = rules.Gaps(result.Plan)
 	input.Plan, input.Images = result.Plan, result.Checks

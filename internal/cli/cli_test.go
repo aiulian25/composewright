@@ -618,3 +618,27 @@ func envValue(t *testing.T, content, key string) string {
 	t.Fatalf("%s not in:\n%s", key, content)
 	return ""
 }
+
+// TestStats: stats says so when nothing was measured, and after a
+// generation lists that run's stages with their times.
+func TestStats(t *testing.T) {
+	environment := isolate(t)
+	run(t, environment, "init")
+	if empty := run(t, environment, "stats"); empty.code != exitOK || !strings.Contains(empty.stdout, "No runs measured yet.") {
+		t.Fatalf("stats before any run: %+v", empty)
+	}
+	generated := run(t, environment, "gen", "--offline", "--no-validate", "--no-llm", "--allow-registry", "docker.io/miniflux/*", "../../testdata/corpus/miniflux/files")
+	if generated.code != exitOK {
+		t.Fatalf("gen: %s", generated.stderr)
+	}
+	stats := run(t, environment, "stats")
+	for _, want := range []string{"RUN", "P50", "P95", "generate", "total", "fetch", "extract", "render", " ms"} {
+		if stats.code != exitOK || !strings.Contains(stats.stdout, want) {
+			t.Fatalf("stats lacks %q: %+v", want, stats)
+		}
+	}
+	asJSON := run(t, environment, "--json", "stats")
+	if asJSON.code != exitOK || !strings.Contains(asJSON.stdout, `"p95_ms"`) || !strings.Contains(asJSON.stdout, `"kind": "generate"`) {
+		t.Fatalf("stats as JSON: %+v", asJSON)
+	}
+}

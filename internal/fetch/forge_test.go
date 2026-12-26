@@ -154,7 +154,7 @@ func (forge *fakeForge) location() fetch.Location {
 // fetchWith fetches the fake's repository at ref, sending token.
 func (forge *fakeForge) fetchWith(token, ref string) (*fetch.Source, error) {
 	forge.t.Helper()
-	source, err := fetch.Remote(context.Background(), forgeGuard(forge.t, forge), token, forge.location(), ref)
+	source, err := fetch.Remote(context.Background(), forgeGuard(forge.t, forge), token, forge.location(), ref, fetch.Retrieval{})
 	if source != nil {
 		forge.t.Cleanup(func() { _ = source.Close() })
 	}
@@ -190,13 +190,16 @@ func TestParseRepository(t *testing.T) {
 		"https://www.github.com/louislam/uptime-kuma/":  {Base: "https://github.com", Host: "github.com", Owner: "louislam", Repository: "uptime-kuma"},
 		"https://github.com.evil.example/miniflux/v2":   {Base: "https://github.com.evil.example", Host: "github.com.evil.example", Owner: "miniflux", Repository: "v2"},
 		"  https://git.example.com/group/project.git  ": {Base: "https://git.example.com", Host: "git.example.com", Owner: "group", Repository: "project"},
+		"https://gitlab.com/group/sub/project":          {Base: "https://gitlab.com", Host: "gitlab.com", Owner: "group/sub", Repository: "project"},
+		"https://git.example.com/a/b/c/d.git":           {Base: "https://git.example.com", Host: "git.example.com", Owner: "a/b/c", Repository: "d"},
 	}
 	for input, want := range valid {
 		if got, ok := fetch.ParseRepository(input); !ok || got != want {
 			t.Errorf("ParseRepository(%q) = %+v %v, want %+v", input, got, ok, want)
 		}
 	}
-	for _, input := range []string{"http://github.com/a/b", "http://www.github.com/a/b", "https://github.com:443/a/b", "https://gitlab.com/group/sub/project",
+	for _, input := range []string{"http://github.com/a/b", "http://www.github.com/a/b", "https://github.com:443/a/b", "https://gitlab.com/group/project/-/tree/main",
+		"https://gitlab.com/group/../project", "https://gitlab.com/" + strings.Repeat("g/", 21) + "project",
 		"https://codeberg.org/a/b/src/branch/main", "https://codeberg.org/../b", "https://codeberg.org/a/..", "https://codeberg.org/a/.",
 		"ftp://codeberg.org/a/b", "codeberg.org/a/b", "git@codeberg.org:a/b.git", "https://codeberg.org/a", "file:///etc/passwd"} {
 		if location, ok := fetch.ParseRepository(input); ok {
@@ -245,7 +248,7 @@ func TestRemoteRefusesAHostOffTheAllowlist(t *testing.T) {
 	}
 	for _, address := range []string{"https://codeberg.org/forgejo/forgejo", "https://gitlab.com/gitlab-org/gitlab-runner", "https://git.example.com/owner/app"} {
 		location, _ := fetch.ParseRepository(address)
-		_, err := fetch.Remote(context.Background(), guard, fakeToken, location, "")
+		_, err := fetch.Remote(context.Background(), guard, fakeToken, location, "", fetch.Retrieval{})
 		if !errors.Is(err, netguard.ErrHostNotAllowed) || !strings.Contains(err.Error(), location.Host+" (scm)") {
 			t.Errorf("%s: got %v, want the guard to refuse %s", address, err, location.Host)
 		}

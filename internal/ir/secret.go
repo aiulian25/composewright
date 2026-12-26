@@ -35,6 +35,13 @@ func (entry EnvFileEntry) SecretName() string { return strings.ToLower(entry.Key
 // SecretPath is the entry's file beside compose.yaml.
 func (entry EnvFileEntry) SecretPath() string { return path.Join(SecretsDirectory, entry.SecretName()) }
 
+// IsSecretPath reports whether a path beside compose.yaml is one a secret
+// passed as a file is kept at.
+func IsSecretPath(kept string) bool {
+	directory, name := path.Split(kept)
+	return directory == SecretsDirectory+"/" && secretFileName.MatchString(name)
+}
+
 // SecretFiles are the files of the entries passed as files, by their path
 // beside compose.yaml, holding each value exactly, without a newline.
 func (plan *IR) SecretFiles(values map[string]string) map[string][]byte {
@@ -48,6 +55,8 @@ func (plan *IR) SecretFiles(values map[string]string) map[string][]byte {
 }
 
 var (
+	// secretFileName is a secret's file: a lowercased variable name.
+	secretFileName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,127}$`)
 	// settingSuffix ends names that describe a secret instead of holding
 	// one: how long it lives, how long it is, where it is kept.
 	settingSuffix = regexp.MustCompile(`_(EXPIRES|EXPIRY|EXPIRATION|TTL|LIFETIME|TIMEOUT|AGE|ENABLED|DISABLED|REQUIRED|LENGTH|SIZE|FILE|PATH|DIR|ALGORITHM|ID|TYPE|NAME|HEADER|ISSUER|AUDIENCE)$`)

@@ -11,14 +11,14 @@
       "name": "homarr",
       "role": "app",
       "image": {
-        "registry": "",
-        "repository": "",
-        "tag": "",
+        "registry": "ghcr.io",
+        "repository": "homarr-labs/homarr",
+        "tag": "v2.3.0",
         "digest": "",
         "provenance": {
-          "source": "default",
-          "source_ref": "",
-          "confidence": "low"
+          "source": "ci_workflow",
+          "source_ref": ".github/workflows/on-pr-prebuilt-debian-validate.yml:33",
+          "confidence": "medium"
         }
       },
       "command": [],
@@ -259,8 +259,35 @@
           }
         }
       ],
-      "ports": [],
-      "volumes": [],
+      "ports": [
+        {
+          "container": 7575,
+          "protocol": "tcp",
+          "publish": true,
+          "host_port": 0,
+          "description": "",
+          "provenance": {
+            "source": "dockerfile",
+            "source_ref": "Dockerfile:60",
+            "confidence": "medium"
+          }
+        }
+      ],
+      "volumes": [
+        {
+          "name": "appdata",
+          "container_path": "/appdata",
+          "description": "",
+          "storage": "",
+          "source": "",
+          "read_only": false,
+          "provenance": {
+            "source": "dockerfile",
+            "source_ref": "Dockerfile:41",
+            "confidence": "medium"
+          }
+        }
+      ],
       "depends_on": [],
       "healthcheck": {
         "test": [],
@@ -300,9 +327,9 @@
       },
       "notes": [],
       "provenance": {
-        "source": "default",
-        "source_ref": "",
-        "confidence": "low"
+        "source": "ci_workflow",
+        "source_ref": ".github/workflows/on-pr-prebuilt-debian-validate.yml:33",
+        "confidence": "medium"
       }
     }
   ],
@@ -742,23 +769,21 @@
   "config_files": [],
   "needs": [],
   "probe": {
-    "service": "",
-    "port": 0,
-    "path": "",
+    "service": "homarr",
+    "port": 7575,
+    "path": "/",
     "expect": []
   },
   "post_install_notes": [
     "AUTH_SECRET was generated for you; it is in .env",
     "SECRET_ENCRYPTION_KEY was generated for you; it is in .env"
   ],
-  "confidence": "low",
+  "confidence": "medium",
   "evidence": [],
   "suspicious_instructions": [],
   "unfilled": [
     "app.summary",
-    "services.0.image",
     "services.0.healthcheck",
-    "services.0.ports",
     "env_file.LOG_LEVEL.description",
     "env_file.TURBO_TELEMETRY_DISABLED.description",
     "env_file.HOMARR_WEBSITE_URL.description",

@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,8 +13,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aiulian25/composewright/internal/netguard"
+	"github.com/aiulian25/composewright/internal/parallel"
 )
 
 const (
@@ -134,11 +137,30 @@ func sparse(ctx context.Context, guard *netguard.Guard, token, owner, repository
 	}
 	affordable := affordableCode(code, budget-len(documents), maxKeptBytes-documentBytes)
 	wanted := append(documents, affordable...)
+	// The files are downloaded a few at a time and kept one by one in
+	// the tree's order, so the limits on kept files and bytes are checked
+	// exactly as for a tarball. The first failure stops the rest.
+	downloadCtx, stop := context.WithCancel(ctx)
+	fetcher.ctx = downloadCtx
+	bodies := fetcher.downloads(wanted, raw)
+	// Nothing is still downloading once this returns, however it ends.
+	defer func() {
+		stop()
+		bodies.running.Wait()
+	}()
 	unpacking := &extraction{root: root}
-	for _, entry := range wanted {
-		open := func() (io.ReadCloser, error) { return fetcher.download(entry.Path, raw) }
+	for index, entry := range wanted {
+		opened := false
+		open := func() (io.ReadCloser, error) {
+			opened = true
+			return bodies.take(index)
+		}
 		if err := unpacking.add(sparseRoot+"/"+entry.Path, false, true, entry.Size, open); err != nil {
 			return "", err
+		}
+		if !opened {
+			// A file left out without being read still gives its slot back.
+			_, _ = bodies.take(index)
 		}
 	}
 	note := fmt.Sprintf(sparseNote, len(unpacking.result.Kept))
@@ -321,6 +343,69 @@ func (fetcher *sparseFetch) tree(shaAndQuery string) (treeListing, error) {
 		return treeListing{}, fmt.Errorf(readListError, fetcher.owner, fetcher.repository, err)
 	}
 	return listing, nil
+}
+
+// downloaded is one file's content as read, or why it could not be.
+type downloaded struct {
+	content []byte
+	err     error
+}
+
+// downloadQueue holds the files being downloaded ahead of the one being
+// kept: a slot is taken for each download and given back when its content
+// is taken, so at most parallel.Requests files are in flight or waiting in
+// memory.
+type downloadQueue struct {
+	results []chan downloaded
+	slots   chan struct{}
+	running sync.WaitGroup
+}
+
+// downloads starts reading the files, in order, a few at a time, each up
+// to its listed size, as it is kept.
+func (fetcher *sparseFetch) downloads(wanted []treeEntry, raw bool) *downloadQueue {
+	queue := &downloadQueue{results: make([]chan downloaded, len(wanted)), slots: make(chan struct{}, parallel.Requests)}
+	for index := range queue.results {
+		queue.results[index] = make(chan downloaded, 1)
+	}
+	queue.running.Add(1)
+	go func() {
+		defer queue.running.Done()
+		for index, entry := range wanted {
+			select {
+			case queue.slots <- struct{}{}:
+			case <-fetcher.ctx.Done():
+				queue.results[index] <- downloaded{err: fetcher.ctx.Err()}
+				continue
+			}
+			queue.running.Add(1)
+			go func() {
+				defer queue.running.Done()
+				queue.results[index] <- fetcher.read(entry, raw)
+			}()
+		}
+	}()
+	return queue
+}
+
+// take is a file's content once its download has ended.
+func (queue *downloadQueue) take(index int) (io.ReadCloser, error) {
+	result := <-queue.results[index]
+	<-queue.slots
+	if result.err != nil {
+		return nil, result.err
+	}
+	return io.NopCloser(bytes.NewReader(result.content)), nil
+}
+
+// read downloads one file whole.
+func (fetcher *sparseFetch) read(entry treeEntry, raw bool) downloaded {
+	body, err := fetcher.download(entry.Path, raw)
+	if err != nil {
+		return downloaded{err: err}
+	}
+	content, err := io.ReadAll(io.LimitReader(body, entry.Size))
+	return downloaded{content: content, err: errors.Join(err, body.Close())}
 }
 
 // download opens one file's content, from the raw host or the contents API.

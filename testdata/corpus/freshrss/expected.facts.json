@@ -3820,7 +3820,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "./freshrss/docker-compose.yml",
       "location": {
         "file": "Docker/README.md",
         "line": 292
@@ -3848,7 +3848,7 @@
       }
     },
     {
-      "text": "docker-compose-db.yml",
+      "text": "./freshrss/docker-compose-db.yml",
       "location": {
         "file": "Docker/README.md",
         "line": 397
@@ -3911,7 +3911,7 @@
       }
     },
     {
-      "text": "docker-compose-development.yml",
+      "text": "./freshrss/docker-compose-development.yml",
       "location": {
         "file": "Docker/README.md",
         "line": 416
@@ -3953,7 +3953,7 @@
       }
     },
     {
-      "text": "docker-compose-proxy.yml",
+      "text": "./freshrss/docker-compose-proxy.yml",
       "location": {
         "file": "Docker/README.md",
         "line": 467
@@ -4100,7 +4100,7 @@
       }
     },
     {
-      "text": "docker-compose.yml",
+      "text": "//github.com/FreshRSS/FreshRSS/blob/edge/Docker/freshrss/docker-compose.yml",
       "location": {
         "file": "README.md",
         "line": 91
@@ -4114,17 +4114,151 @@
       }
     },
     {
-      "text": "tests.yml",
+      "text": "//github.com/FreshRSS/FreshRSS/blob/edge/.github/workflows/tests.yml",
       "location": {
         "file": "docs/en/developers/02_First_steps.md",
         "line": 73
       }
     },
     {
-      "text": "tests.yml",
+      "text": "//github.com/FreshRSS/FreshRSS/blob/edge/.github/workflows/tests.yml",
       "location": {
         "file": "docs/en/developers/03_Running_tests.md",
         "line": 40
+      }
+    }
+  ],
+  "compose_sets": [
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-local.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 299
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-db.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 402
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-db.yml",
+        "docker-compose-local.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 404
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-db.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 406
+      }
+    },
+    {
+      "files": [
+        "docker-compose-development.yml",
+        "docker-compose.yml",
+        "docker-compose-local.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 424
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-proxy.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 472
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-proxy.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 474
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-proxy.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 476
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-proxy.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 478
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-db.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 698
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-db.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 709
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-db.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 713
+      }
+    },
+    {
+      "files": [
+        "docker-compose.yml",
+        "docker-compose-db.yml"
+      ],
+      "location": {
+        "file": "Docker/README.md",
+        "line": 717
       }
     }
   ],

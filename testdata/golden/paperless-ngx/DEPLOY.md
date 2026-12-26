@@ -18,7 +18,7 @@ Published on this machine only: http://localhost:8000
 
 ## Data
 
-Data lives in named Docker volumes (`docker volume ls | grep paperless-ngx`); `docker compose down -v` deletes them.
+These live in named Docker volumes (`docker volume ls | grep paperless-ngx`); `docker compose down -v` deletes them: redisdata, data, media, export, consume.
 
 ## Optional settings
 

@@ -11,20 +11,33 @@
       "name": "zigbee2mqtt",
       "role": "app",
       "image": {
-        "registry": "",
-        "repository": "",
-        "tag": "",
+        "registry": "ghcr.io",
+        "repository": "koenkk/zigbee2mqtt",
+        "tag": "latest",
         "digest": "",
         "provenance": {
-          "source": "default",
-          "source_ref": "",
-          "confidence": "low"
+          "source": "ci_workflow",
+          "source_ref": ".github/workflows/ci.yml:134",
+          "confidence": "medium"
         }
       },
       "command": [],
       "entrypoint": [],
       "env": [],
-      "ports": [],
+      "ports": [
+        {
+          "container": 8080,
+          "protocol": "tcp",
+          "publish": true,
+          "host_port": 0,
+          "description": "",
+          "provenance": {
+            "source": "dockerfile",
+            "source_ref": "docker/Dockerfile:58",
+            "confidence": "medium"
+          }
+        }
+      ],
       "volumes": [],
       "depends_on": [],
       "healthcheck": {
@@ -65,9 +78,9 @@
       },
       "notes": [],
       "provenance": {
-        "source": "default",
-        "source_ref": "",
-        "confidence": "low"
+        "source": "ci_workflow",
+        "source_ref": ".github/workflows/ci.yml:134",
+        "confidence": "medium"
       }
     }
   ],
@@ -77,18 +90,16 @@
   "config_files": [],
   "needs": [],
   "probe": {
-    "service": "",
-    "port": 0,
-    "path": "",
+    "service": "zigbee2mqtt",
+    "port": 8080,
+    "path": "/",
     "expect": []
   },
   "post_install_notes": [],
-  "confidence": "low",
+  "confidence": "medium",
   "evidence": [],
   "suspicious_instructions": [],
   "unfilled": [
-    "services.0.image",
-    "services.0.healthcheck",
-    "services.0.ports"
+    "services.0.healthcheck"
   ]
 }

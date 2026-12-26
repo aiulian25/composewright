@@ -1,5 +1,23 @@
 {
   "files": [
+    ".github/workflows/auto-merge-dependencies.yml",
+    ".github/workflows/auto-merge-l10n.yml",
+    ".github/workflows/build-package.yml",
+    ".github/workflows/codeql.yml",
+    ".github/workflows/docs.yml",
+    ".github/workflows/e2e.yml",
+    ".github/workflows/locale-sync.yml",
+    ".github/workflows/nightly.yml",
+    ".github/workflows/partial-trivy-container-scanning.yml",
+    ".github/workflows/publish.yml",
+    ".github/workflows/pull-request-lint.yml",
+    ".github/workflows/pull-requests.yml",
+    ".github/workflows/release-drafter.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/scheduled-checks.yml",
+    ".github/workflows/stale.yml",
+    ".github/workflows/test-backend.yml",
+    ".github/workflows/test-frontend.yml",
     ".pre-commit-config.yaml",
     "README.md",
     "Taskfile.yml",
@@ -3759,6 +3777,22 @@
   ],
   "images": [
     {
+      "reference": "ghcr.io/mealie-recipes/mealie:nightly",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/nightly.yml",
+        "line": 67
+      }
+    },
+    {
+      "reference": "ghcr.io/aquasecurity/trivy-db",
+      "kind": "ci_workflow",
+      "location": {
+        "file": ".github/workflows/partial-trivy-container-scanning.yml",
+        "line": 36
+      }
+    },
+    {
       "reference": "axllent/mailpit:latest",
       "kind": "compose",
       "location": {
@@ -3925,28 +3959,28 @@
   },
   "file_mentions": [
     {
-      "text": "nightly.yml",
+      "text": "//github.com/mealie-recipes/mealie/blob/mealie-next/.github/workflows/nightly.yml",
       "location": {
         "file": "docs/docs/contributors/developers-guide/maintainers.md",
         "line": 34
       }
     },
     {
-      "text": "release.yml",
+      "text": "//github.com/mealie-recipes/mealie/blob/mealie-next/.github/workflows/release.yml",
       "location": {
         "file": "docs/docs/contributors/developers-guide/maintainers.md",
         "line": 37
       }
     },
     {
-      "text": "release.yml",
+      "text": "//github.com/mealie-recipes/mealie/blob/mealie-next/.github/workflows/release.yml",
       "location": {
         "file": "docs/docs/contributors/developers-guide/maintainers.md",
         "line": 40
       }
     },
     {
-      "text": "partial-builder.yml",
+      "text": "//github.com/mealie-recipes/mealie/blob/mealie-next/.github/workflows/partial-builder.yml",
       "location": {
         "file": "docs/docs/contributors/developers-guide/maintainers.md",
         "line": 57
