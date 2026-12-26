@@ -6,6 +6,79 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+### Added
+
+- Which deployment: a repository that ships several deployments and does
+  not say which is meant asks before any image is checked or model asked.
+  Each choice shows what marks it, another compose file can be named, and
+  an app in a folder of its own is read from that folder alone
+  (`gen --app-dir`).
+- Main service: the Review page says which service is taken as the app and
+  why, and lets you choose another (`gen --app-service`).
+- More repository links are understood: the many spellings of one
+  repository, GitLab projects in nested groups, and links that name a tag,
+  commit or branch. A link that can be read in more than one way asks.
+- Follow my existing setup, under Settings: reads how the stacks already
+  running on the Docker host are set up and proposes the stack root, data
+  layout, save folder, owner, PUID/PGID, time zone and proxy network, each
+  with its evidence. Nothing changes until you apply.
+- Mounts: each mount can be a named volume, a folder under the data root or
+  an existing host path, read-only or not, on the Review page or with
+  `gen --mount`. DEPLOY.md says which folders to create and who owns each.
+- The Files page names the folder it saves to before saving, remembers it
+  per project, and afterwards says "Saved, not started". A sandbox pass is
+  worded apart from a deployment.
+- `composewright stats` and a Speed table under Maintenance: how long runs
+  and their stages take, and what the image cache and the model cost. Only
+  counts and times are kept.
+- Runs queue: a run beyond those going waits its turn for the network, the
+  model or a sandbox instead of being refused, says where in the line it
+  is, and can be cancelled while it waits.
+- Version history is shown a page at a time.
+- The image has a health check: `composewright healthcheck` asks the web UI
+  for its sign-in page, so Docker shows a server that stopped answering as
+  unhealthy.
+
+### Changed
+
+- `gen` stops on a repository with several deployments and lists them,
+  where it used to pick one. Name one with `--compose-file`.
+- Pages no longer wait for Docker: its status is checked in the background
+  and shown with its age.
+- Images are checked, and a large repository's files downloaded, a few at
+  a time instead of one after another.
+- Regenerating an unchanged project reuses the commit already fetched and
+  the facts already read. The cache is under the data directory, holds
+  repository files only, and stays below 512 MB.
+- Images built by a repository's own workflows are found for more
+  repositories.
+
+### Fixed
+
+- An image's source label is compared with the repository, not with the
+  folder or file a pasted link selects.
+- A save folder that exists only inside composewright's own container is
+  refused, with the mount to add, instead of saving files nothing can see.
+
+### Security
+
+- A service user that is not `root`, a numeric uid or `uid:gid` is denied
+  by the policy; a value starting with a root uid no longer passes as a
+  warning. DEPLOY.md writes every folder and owner as one quoted shell
+  word.
+- Bundled config and secret files are held to their own folders, so a
+  restored backup cannot make one take the place of compose.yaml, .env or
+  DEPLOY.md. A bundle that breaks this is refused at restore, save, copy
+  and download.
+- Built with Go 1.26.12, which fixes five standard-library issues the web
+  server's request handling could reach (GO-2026-7037, GO-2026-7039,
+  GO-2026-7049, GO-2026-7051, GO-2026-7052).
+- Bundled tools: Docker CLI 29.10.2, and Compose 5.7.0 rebuilt with x/net
+  0.64.0 and OpenTelemetry 1.47.0 (reported as 5.7.0-composewright.2). The
+  base image carries the current CA certificates.
+
 ## [0.3.4] - 2026-12-01
 
 ### Fixed
